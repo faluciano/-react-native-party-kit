@@ -1,5 +1,12 @@
 # @couch-kit/cli
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [[`c1417f7`](https://github.com/faluciano/react-native-couch-kit/commit/c1417f73b49abc92579d2a110a3fdc338272862c), [`c1417f7`](https://github.com/faluciano/react-native-couch-kit/commit/c1417f73b49abc92579d2a110a3fdc338272862c)]:
+  - @couch-kit/core@0.12.0
+
 ## 0.5.1
 
 ### Patch Changes
