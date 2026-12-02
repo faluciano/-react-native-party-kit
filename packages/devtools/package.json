@@ -1,6 +1,6 @@
 {
   "name": "@couch-kit/devtools",
-  "version": "3.0.4",
+  "version": "3.1.0",
   "description": "Developer tooling and debug overlay for Couch Kit games",
   "type": "module",
   "main": "./dist/index.js",
