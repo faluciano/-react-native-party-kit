@@ -513,7 +513,9 @@ describe("projected state updates", () => {
     const host = new RelayDisplayHost<HandState, TestAction>({
       url: "wss://relay.test",
       roomId: "ROOM",
-      reducer: (state) => ({ ...state, hands: { ...state.hands } }),
+      // Every action changes something each player can see: a view that
+      // comes out unchanged is not sent again.
+      reducer: (state) => ({ ...state, status: state.status + "!" }),
       initialState: { status: "lobby", players: {}, hands: { seat: "ACE" } },
       project,
       stateThrottleMs: 1,
@@ -586,7 +588,7 @@ describe("projected state updates", () => {
     expect(payloads.p1).not.toEqual(payloads.p2);
   });
 
-  test("falls back to per-player frames when the batch would be rejected", async () => {
+  test("packs views into several frames when one would be rejected", async () => {
     // Each view fits the relay's 256KB ceiling; two in one envelope do not.
     const bulk = "x".repeat(200 * 1024);
     const { host, ws } = makeProjectedHost((state) => ({ ...state, bulk }));
@@ -598,13 +600,51 @@ describe("projected state updates", () => {
     host.dispatch({ type: "BUMP" });
     await flush();
 
-    // Splitting costs an extra billed message; being dropped by the relay would
-    // cost the game.
-    expect(multiFrames(ws)).toHaveLength(0);
-    const updates = ws
-      .dataMessages()
-      .filter((d) => d.msg.type === "STATE_UPDATE");
-    expect(updates.map((u) => u.to).sort()).toEqual(["p1", "p2"]);
+    // A frame over the ceiling is dropped by the relay and reaches nobody, so
+    // each view travels in a frame that fits.
+    const frames = multiFrames(ws);
+    expect(frames.map((f) => Object.keys(f.payloads))).toEqual([
+      ["p1"],
+      ["p2"],
+    ]);
+    for (const raw of ws.sent) {
+      expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(
+        256 * 1024,
+      );
+    }
+  });
+
+  test("fills each frame before starting the next", async () => {
+    // Five ~100KB views: two fit a 256KB frame, a third does not.
+    const bulk = "x".repeat(100 * 1024);
+    const { host, ws } = makeProjectedHost((state) => ({ ...state, bulk }));
+    ws.open();
+    for (const id of ["p1", "p2", "p3", "p4", "p5"]) await join(ws, id);
+    ws.sent.length = 0;
+
+    host.dispatch({ type: "BUMP" });
+    await flush();
+
+    const frames = multiFrames(ws);
+    expect(frames.map((f) => Object.keys(f.payloads).length)).toEqual([
+      2, 2, 1,
+    ]);
+    // Every phone still gets its own view, and nothing went out singly.
+    expect(frames.flatMap((f) => Object.keys(f.payloads)).sort()).toEqual([
+      "p1",
+      "p2",
+      "p3",
+      "p4",
+      "p5",
+    ]);
+    expect(
+      ws.dataMessages().filter((d) => d.msg.type === "STATE_UPDATE"),
+    ).toHaveLength(0);
+    for (const raw of ws.sent) {
+      expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(
+        256 * 1024,
+      );
+    }
   });
 });
 
@@ -731,6 +771,8 @@ describe("resuming after a dropped connection", () => {
       stateThrottleMs: 1,
       onStatusChange: (status) => statuses.push(status),
       onError: (error) => errors.push(error),
+      // Reconnect in milliseconds, not the real quarter second.
+      reconnect: { baseDelayMs: 5 },
       ...options,
     });
     const ws = MockWebSocket.last!;
@@ -898,7 +940,7 @@ describe("resuming after a dropped connection", () => {
 
     // Its close event arriving afterwards changes nothing.
     next.serverClose(1000);
-    await flush(300);
+    await flush(40);
     expect(MockWebSocket.last).toBe(next);
   });
 
@@ -912,7 +954,7 @@ describe("resuming after a dropped connection", () => {
     next.serverClose(1006);
 
     expect(host.status).toBe("closed");
-    await flush(300);
+    await flush(40);
     expect(MockWebSocket.last).toBe(next);
   });
 
@@ -955,7 +997,7 @@ describe("resuming after a dropped connection", () => {
     ws.serverClose(1006);
     host.stop();
 
-    await flush(400);
+    await flush(40);
     expect(MockWebSocket.all).toHaveLength(1);
     expect(host.status).toBe("closed");
   });

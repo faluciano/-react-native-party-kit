@@ -1006,7 +1006,9 @@ describe("GameHostRuntime state projection", () => {
       const runtime = new GameHostRuntime<HandState, { type: "NOOP" }>(
         {
           initialState: handsInitial,
-          reducer: handsReducer,
+          // Every action changes something every player can see: a view that
+          // comes out unchanged is not sent again.
+          reducer: (state) => ({ ...state, status: state.status + "!" }),
           stateThrottleMs: 0,
           disconnectTimeout: 60_000,
           project,
@@ -1015,6 +1017,8 @@ describe("GameHostRuntime state projection", () => {
       );
       await joinHands(runtime, "conn-1");
       await joinHands(runtime, "conn-2");
+      // Let the joins' own broadcast go out before the test starts counting.
+      await flushBroadcast();
       return runtime;
     }
 
@@ -1057,7 +1061,7 @@ describe("GameHostRuntime state projection", () => {
       >(
         {
           initialState: handsInitial,
-          reducer: (state) => ({ ...state }),
+          reducer: (state) => ({ ...state, status: "played" }),
           stateThrottleMs: 0,
           disconnectTimeout: 60_000,
           project,
@@ -1097,6 +1101,194 @@ describe("GameHostRuntime state projection", () => {
       // unaffected by the seam existing.
       expect(transport.sent.get("conn-1")).toHaveLength(1);
       expect(transport.sent.get("conn-2")).toHaveLength(1);
+    });
+  });
+
+  describe("unchanged views are not sent again", () => {
+    interface TableState extends IGameState {
+      hands: Record<string, string[]>;
+      turn: number;
+    }
+    type TableAction =
+      | { type: "DEAL"; payload: string; playerId?: string }
+      | { type: "NEXT_TURN" }
+      | { type: "TOUCH" };
+
+    /** Each player sees the turn and their own hand, nothing of the others. */
+    const projectTable = (state: TableState, playerId: string) => ({
+      status: state.status,
+      players: state.players,
+      turn: state.turn,
+      hand: state.hands[playerId] ?? [],
+    });
+
+    async function table(players: number) {
+      const transport = new FakeTransport();
+      const runtime = new GameHostRuntime<TableState, TableAction>(
+        {
+          initialState: {
+            status: "playing",
+            players: {},
+            hands: {},
+            turn: 0,
+          },
+          reducer: (state, action) => {
+            switch (action.type) {
+              case "DEAL":
+                if (!action.playerId) return state;
+                return {
+                  ...state,
+                  hands: {
+                    ...state.hands,
+                    [action.playerId]: [
+                      ...(state.hands[action.playerId] ?? []),
+                      action.payload,
+                    ],
+                  },
+                };
+              case "NEXT_TURN":
+                return { ...state, turn: state.turn + 1 };
+              case "TOUCH":
+                // A new state object with nothing in it changed.
+                return { ...state };
+              default:
+                return state;
+            }
+          },
+          stateThrottleMs: 0,
+          disconnectTimeout: 60_000,
+          project: projectTable,
+        },
+        transport,
+      );
+      const ids: string[] = [];
+      for (let i = 1; i <= players; i++) {
+        const id = `conn-${i}`;
+        ids.push(id);
+        runtime.handleConnection(id);
+        await runtime.handleMessage(id, {
+          type: MessageTypes.JOIN,
+          payload: { name: `P${i}`, secret: generateId() },
+        });
+      }
+      await flushBroadcast();
+      transport.sent.clear();
+      const updates = () =>
+        ids.map(
+          (id) =>
+            (transport.sent.get(id) ?? []).filter(
+              (m) => m.type === MessageTypes.STATE_UPDATE,
+            ).length,
+        );
+      return { runtime, transport, ids, updates };
+    }
+
+    test("a change to one player's view sends one message, not one per player", async () => {
+      const { runtime, updates } = await table(4);
+
+      await runtime.handleMessage("conn-2", {
+        type: MessageTypes.ACTION,
+        payload: { type: "DEAL", payload: "ACE" },
+      });
+      await flushBroadcast();
+
+      expect(updates()).toEqual([0, 1, 0, 0]);
+    });
+
+    test("a change everyone can see still reaches everyone", async () => {
+      const { runtime, updates } = await table(4);
+      runtime.dispatch({ type: "NEXT_TURN" });
+      await flushBroadcast();
+      expect(updates()).toEqual([1, 1, 1, 1]);
+    });
+
+    test("a state change no view shows sends nothing", async () => {
+      const { runtime, updates } = await table(3);
+      runtime.dispatch({ type: "TOUCH" });
+      await flushBroadcast();
+      expect(updates()).toEqual([0, 0, 0]);
+    });
+
+    test("a joining player is not sent the view from its WELCOME twice", async () => {
+      const { transport } = await table(0);
+      const runtime = new GameHostRuntime<TableState, TableAction>(
+        {
+          initialState: { status: "playing", players: {}, hands: {}, turn: 0 },
+          reducer: (state) => state,
+          stateThrottleMs: 0,
+          disconnectTimeout: 60_000,
+          project: projectTable,
+        },
+        transport,
+      );
+      runtime.handleConnection("solo");
+      await runtime.handleMessage("solo", {
+        type: MessageTypes.JOIN,
+        payload: { name: "Solo", secret: generateId() },
+      });
+      await flushBroadcast();
+      expect((transport.sent.get("solo") ?? []).map((m) => m.type)).toEqual([
+        MessageTypes.WELCOME,
+      ]);
+      runtime.stop();
+    });
+
+    test("resendState sends every view again", async () => {
+      const { runtime, updates } = await table(3);
+      runtime.resendState();
+      await flushBroadcast();
+      expect(updates()).toEqual([1, 1, 1]);
+    });
+
+    test("a reconnecting player gets the current view on its new connection", async () => {
+      const transport = new FakeTransport();
+      const runtime = new GameHostRuntime<TableState, TableAction>(
+        {
+          initialState: { status: "playing", players: {}, hands: {}, turn: 0 },
+          reducer: (state, action) =>
+            action.type === "NEXT_TURN"
+              ? { ...state, turn: state.turn + 1 }
+              : state,
+          stateThrottleMs: 0,
+          disconnectTimeout: 60_000,
+          project: projectTable,
+        },
+        transport,
+      );
+      const secret = generateId();
+      runtime.handleConnection("old");
+      await runtime.handleMessage("old", {
+        type: MessageTypes.JOIN,
+        payload: { name: "P", secret },
+      });
+      await flushBroadcast();
+      runtime.handleDisconnect("old");
+      runtime.dispatch({ type: "NEXT_TURN" });
+      await flushBroadcast();
+
+      runtime.handleConnection("new");
+      await runtime.handleMessage("new", {
+        type: MessageTypes.JOIN,
+        payload: { name: "P", secret },
+      });
+      await flushBroadcast();
+      const reconnected = (transport.sent.get("new") ?? []).find(
+        (m) => m.type === MessageTypes.RECONNECTED,
+      );
+      expect(
+        (reconnected?.payload as { state: { turn: number } }).state.turn,
+      ).toBe(1);
+
+      // And later changes keep arriving on the new connection.
+      transport.sent.clear();
+      runtime.dispatch({ type: "NEXT_TURN" });
+      await flushBroadcast();
+      expect(
+        (transport.sent.get("new") ?? []).filter(
+          (m) => m.type === MessageTypes.STATE_UPDATE,
+        ),
+      ).toHaveLength(1);
+      runtime.stop();
     });
   });
 });

@@ -297,8 +297,78 @@ describe("useGameClient connection lifecycle", () => {
     expect(transports).toHaveLength(1);
   });
 
+  test("after the fast attempts it keeps retrying at the steady pace", async () => {
+    // maxDelay 20ms: the steady pace is 10–20ms between attempts.
+    const { transports } = setup({ maxRetries: 1, maxDelay: 20 });
+    await act(async () => {
+      transports[0].open();
+      transports[0].drop(1006);
+      await wait(40);
+    });
+    // The one fast attempt, then steady ones for as long as they fail.
+    for (let i = 1; i <= 3; i++) {
+      expect(transports.length).toBeGreaterThan(i);
+      await act(async () => {
+        transports[i].drop(1006);
+        await wait(40);
+      });
+    }
+    expect(transports.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test("a hidden page stops retrying after the fast attempts", async () => {
+    const { result, transports } = setup({ maxRetries: 1, maxDelay: 20 });
+    const visibility = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "visibilityState",
+    );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    try {
+      await act(async () => {
+        transports[0].open();
+        transports[0].drop(1006);
+        await wait(40);
+      });
+      await act(async () => {
+        transports[1].drop(1006);
+        await wait(60);
+      });
+      expect(transports).toHaveLength(2);
+      expect(result.current.status).toBe("disconnected");
+    } finally {
+      delete (document as unknown as Record<string, unknown>).visibilityState;
+      if (visibility)
+        Object.defineProperty(
+          Document.prototype,
+          "visibilityState",
+          visibility,
+        );
+    }
+  });
+
+  test("reconnect delays are spread by the random source", async () => {
+    // random() = 0 puts every delay at the bottom of its range: at once.
+    const immediate = setup({
+      baseDelay: 10_000,
+      maxDelay: 10_000,
+      random: () => 0,
+    });
+    await act(async () => {
+      immediate.transports[0].open();
+      immediate.transports[0].drop(1006);
+      await wait(20);
+    });
+    expect(immediate.transports).toHaveLength(2);
+  });
+
   test("coming back online reconnects after the retries ran out", async () => {
-    const { result, transports } = setup({ maxRetries: 1 });
+    const { result, transports } = setup({
+      maxRetries: 1,
+      keepRetrying: false,
+    });
     await act(async () => {
       transports[0].open();
       transports[0].drop(1006);
@@ -790,7 +860,10 @@ describe("useGameClient connection health", () => {
   });
 
   test("a host that keeps failing the JOIN exhausts the retry budget", async () => {
-    const { result, transports } = setup({ maxRetries: 2 });
+    const { result, transports } = setup({
+      maxRetries: 2,
+      keepRetrying: false,
+    });
     for (let i = 0; i < 3; i++) {
       await act(async () => {
         transports[i].open();
@@ -943,5 +1016,67 @@ describe("useGameClient reportAssetsLoaded", () => {
       type: "ASSETS_LOADED",
       payload: true,
     });
+  });
+});
+
+describe("useGameClient state identity", () => {
+  test("an update that repeats the current state does not change it or re-render", async () => {
+    let renders = 0;
+    const transports: FakeTransport[] = [];
+    const { result } = renderHook(() => {
+      renders++;
+      return useGameClient<CounterState, CounterAction>({
+        initialState,
+        createTransport: () => {
+          const transport = new FakeTransport();
+          transports.push(transport);
+          return transport;
+        },
+      });
+    });
+    await act(async () => {
+      transports[0].open();
+      transports[0].receive(stateUpdate(3));
+    });
+    const state = result.current.state;
+    const rendersBefore = renders;
+
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        transports[0].receive(stateUpdate(3));
+      });
+    }
+
+    expect(result.current.state).toBe(state);
+    expect(renders).toBe(rendersBefore);
+  });
+
+  test("slices that did not change keep their identity across updates", async () => {
+    const { result, transports } = setup();
+    const withPlayers = (count: number): HostMessage => ({
+      type: "STATE_UPDATE",
+      payload: {
+        newState: {
+          ...initialState,
+          count,
+          players: {
+            a: { id: "a", name: "Ana", connected: true },
+          },
+        } as CounterState,
+        timestamp: Date.now(),
+      },
+    });
+    await act(async () => {
+      transports[0].open();
+      transports[0].receive(withPlayers(1));
+    });
+    const players = result.current.state.players;
+
+    await act(async () => {
+      transports[0].receive(withPlayers(2));
+    });
+
+    expect(result.current.state.count).toBe(2);
+    expect(result.current.state.players).toBe(players);
   });
 });

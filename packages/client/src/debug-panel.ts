@@ -76,12 +76,31 @@ export function useDebugPanel<S = unknown>(
   const prevStateRef = useRef<S | null>(null);
 
   const [actionLog, setActionLog] = useState<DebugActionEntry[]>([]);
-  const [stateHistory, setStateHistory] = useState<DebugStateEntry<S>[]>([]);
+  // The history is derived from the `state` prop, so it is kept in a ref and
+  // appended to while rendering: recording a new state costs no render of its
+  // own. Storing it with setState made every state update render twice.
+  const stateHistoryRef = useRef<DebugStateEntry<S>[]>([]);
+  const [, setCleared] = useState(0);
+
+  if (enabled && state !== null && state !== prevStateRef.current) {
+    prevStateRef.current = state;
+    const next = [
+      ...stateHistoryRef.current,
+      { id: nextIdRef.current++, state, timestamp: Date.now() },
+    ];
+    stateHistoryRef.current =
+      next.length > maxEntries ? next.slice(-maxEntries) : next;
+  } else if (!enabled && stateHistoryRef.current.length > 0) {
+    stateHistoryRef.current = [];
+    prevStateRef.current = null;
+  }
 
   const clearHistory = useCallback(() => {
     setActionLog([]);
-    setStateHistory([]);
+    stateHistoryRef.current = [];
     nextIdRef.current = 0;
+    // The history lives in a ref: ask for the render that shows it empty.
+    setCleared((n) => n + 1);
   }, []);
 
   const logAction = useCallback(
@@ -102,34 +121,19 @@ export function useDebugPanel<S = unknown>(
     [enabled, maxEntries],
   );
 
-  // Track state changes
-  useEffect(() => {
-    if (!enabled || state === null || state === prevStateRef.current) return;
-    prevStateRef.current = state;
-
-    setStateHistory((prev) => {
-      const entry: DebugStateEntry<S> = {
-        id: nextIdRef.current++,
-        state,
-        timestamp: Date.now(),
-      };
-      const next = [...prev, entry];
-      return next.length > maxEntries ? next.slice(-maxEntries) : next;
-    });
-  }, [enabled, state, maxEntries]);
-
   // Reset when disabled
   useEffect(() => {
     if (!enabled) {
-      clearHistory();
+      setActionLog((log) => (log.length > 0 ? [] : log));
+      nextIdRef.current = 0;
       prevStateRef.current = null;
     }
-  }, [enabled, clearHistory]);
+  }, [enabled]);
 
   return {
     enabled,
     actionLog,
-    stateHistory,
+    stateHistory: stateHistoryRef.current,
     connectionStatus: status,
     rtt: rtt > 0 ? rtt : null,
     clearHistory,

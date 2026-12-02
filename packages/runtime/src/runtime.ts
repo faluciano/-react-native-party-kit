@@ -180,6 +180,16 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   private readonly joinedConnections = new Set<string>();
   private readonly pendingJoins = new Set<string>();
   private actionQueue: unknown[] = [];
+  /**
+   * What each connection of a projected game was last sent, as JSON. A change
+   * to one player's hand re-projects everyone, but most views come out the
+   * same; those are not sent again. Emptied whenever a connection may have
+   * missed something (see {@link GameHostRuntime.resendState}).
+   */
+  private readonly lastSentViews = new Map<
+    string,
+    { view: unknown; json: string | undefined }
+  >();
   private actionQueueChars = 0;
   /**
    * Players who were connected, or waiting to be removed, when the runtime
@@ -238,6 +248,8 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   /** Replaces the active message transport without resetting game state. */
   setTransport(transport: GameRuntimeTransport | null): void {
     this.transport = transport;
+    // Nothing is known about what a different transport delivered.
+    this.lastSentViews.clear();
     if (!transport) return;
     this.rearmOrphanedRemovals();
     if (this.stateDirty) {
@@ -252,6 +264,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
    * next real change to catch up.
    */
   resendState(): void {
+    this.lastSentViews.clear();
     this.stateDirty = true;
     this.broadcastScheduler.schedule(this.broadcastState);
   }
@@ -414,6 +427,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
             previousConnection !== connectionId
           ) {
             this.joinedConnections.delete(previousConnection);
+            this.lastSentViews.delete(previousConnection);
           }
 
           const { playerId, isReconnect, action } =
@@ -441,7 +455,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
               type: MessageTypes.RECONNECTED,
               payload: {
                 playerId,
-                state: this.viewFor(playerId),
+                state: this.welcomeView(connectionId, playerId),
               },
             });
           } else {
@@ -449,7 +463,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
               type: MessageTypes.WELCOME,
               payload: {
                 playerId,
-                state: this.viewFor(playerId),
+                state: this.welcomeView(connectionId, playerId),
                 serverTime: Date.now(),
               },
             });
@@ -594,6 +608,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
    */
   private releaseConnection(connectionId: string): void {
     this.joinedConnections.delete(connectionId);
+    this.lastSentViews.delete(connectionId);
     const result = this.sessionManager.handleDisconnect<S>(connectionId);
     if (result.kind !== "left") return;
 
@@ -646,6 +661,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     this.rateLimiter.clear();
     this.activeConnections.clear();
     this.joinedConnections.clear();
+    this.lastSentViews.clear();
     this.pendingJoins.clear();
     this.transport = null;
   }
@@ -804,6 +820,17 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     this.actionQueueChars += chars;
   }
 
+  /**
+   * The view a joining connection is welcomed with. For a projected game it
+   * is remembered as sent, so the broadcast the join itself triggers does not
+   * deliver the same view a second time.
+   */
+  private welcomeView(connectionId: string, playerId: string): unknown {
+    const view = this.viewFor(playerId);
+    if (this.config.project) this.sameAsLastSent(connectionId, view);
+    return view;
+  }
+
   private readonly broadcastState = (): void => {
     const transport = this.transport;
     if (!transport) return;
@@ -848,6 +875,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
         );
         continue;
       }
+      if (this.sameAsLastSent(connectionId, view)) continue;
       entries.push({
         connectionId,
         message: createStateUpdateMessage(view, []),
@@ -863,6 +891,27 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
       this.send(connectionId, message);
     }
   };
+
+  /**
+   * Whether `view` is what this connection was last sent, recording it as
+   * sent when it is not. The same object is the same view; otherwise the JSON
+   * decides, since a projection usually builds a new object every time.
+   */
+  private sameAsLastSent(connectionId: string, view: unknown): boolean {
+    const last = this.lastSentViews.get(connectionId);
+    if (last && Object.is(last.view, view)) return true;
+
+    let json: string | undefined;
+    try {
+      json = JSON.stringify(view);
+    } catch {
+      // Not serializable here; let the transport deal with it as before.
+      json = undefined;
+    }
+    const same = last !== undefined && json !== undefined && last.json === json;
+    this.lastSentViews.set(connectionId, { view, json });
+    return same;
+  }
 
   private send(connectionId: string, message: HostMessage): void {
     this.transport?.send(connectionId, message);

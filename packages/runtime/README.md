@@ -80,6 +80,31 @@ That code is `FORBIDDEN_ACTION` from `authorizeAction`, or `ACTION_FAILED` when
 the reducer threw. Actions sent without an `id` behave as before: silence on
 success, `ERROR` on refusal.
 
+## Performance
+
+What one state change costs, and how to keep it small:
+
+- **Without `project`**, the state is serialized once per broadcast, whatever
+  the number of players, and every player receives all of it.
+- **With `project`**, each player's view is serialized separately. A view that
+  comes out the same as the one that player already has is not sent again, so
+  a change to one player's hand costs one message, not one per player. Keep
+  what differs between players small and the shared part stable.
+- **Broadcasts are throttled** to one per `stateThrottleMs` (33 ms on the LAN
+  host, 50 ms on the relay display); every change inside a window travels in
+  one update. Each update is a full snapshot, not a diff.
+- **Keep clocks out of state.** A countdown stored in state changes it every
+  tick, and every tick is a full snapshot to every player. Store the deadline
+  (a timestamp) once, and let each controller count down against
+  `getServerTime()` from `useGameClient`.
+- **On the relay, one frame holds at most 256 KiB.** Views that do not fit one
+  frame are packed into as few as will hold them; a single view larger than
+  that cannot be delivered at all and is reported through `onError`. `project`
+  is the way to send each player less.
+- **On the phone**, an update reuses the parts of the previous state that did
+  not change, so `useMemo` and `React.memo` keyed on a slice of state hold, and
+  an update that changes nothing causes no render.
+
 ## Lifecycle callbacks
 
 `onPlayerJoined(playerId, name)`, `onPlayerLeft(playerId)` and

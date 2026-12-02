@@ -80,17 +80,18 @@ Android TV app, this is the controller to bundle into it: a controller that only
 `GameHostRuntimeConfig` (`reducer`, `initialState`, and the usual runtime knobs)
 plus the relay coordinates:
 
-| Option            | Description                                                                                                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url`             | WebSocket URL of **your** relay server                                                                                                                                            |
-| `reducer`         | The shared game reducer                                                                                                                                                           |
-| `initialState`    | The shared initial state                                                                                                                                                          |
-| `onRoomCode`      | Called once the room exists, with the code phones use to join                                                                                                                     |
-| `roomId`          | Optional. Omit it (the normal case) and the relay mints a code; a code you supply may be refused as `ROOM_EXISTS`                                                                 |
-| `onStatusChange`  | Called when the relay connection changes: `connecting` → `open`, then `reconnecting` ↔ `open` across drops, and `closed` at the end                                               |
-| `resume`          | Take the room back after a dropped connection (default `true`). `false` ends the room on any drop                                                                                 |
-| `onError`         | Receives runtime and relay errors; relay errors are `RelayError` with a `code`                                                                                                    |
-| `stateThrottleMs` | Minimum interval between state broadcasts. Defaults to 50ms here (not the LAN default of 33ms) so a continuously updating game stays inside the relay's per-connection rate limit |
+| Option            | Description                                                                                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`             | WebSocket URL of **your** relay server                                                                                                                                                   |
+| `reducer`         | The shared game reducer                                                                                                                                                                  |
+| `initialState`    | The shared initial state                                                                                                                                                                 |
+| `onRoomCode`      | Called once the room exists, with the code phones use to join                                                                                                                            |
+| `roomId`          | Optional. Omit it (the normal case) and the relay mints a code; a code you supply may be refused as `ROOM_EXISTS`                                                                        |
+| `onStatusChange`  | Called when the relay connection changes: `connecting` → `open`, then `reconnecting` ↔ `open` across drops, and `closed` at the end                                                      |
+| `resume`          | Take the room back after a dropped connection (default `true`). `false` ends the room on any drop                                                                                        |
+| `reconnect`       | Timing of the reconnect attempts after a drop: `{ baseDelayMs?, maxDelayMs?, random? }` (defaults 250 ms doubling to 4 s, each wait spread between half and all of it). Mostly for tests |
+| `onError`         | Receives runtime and relay errors; relay errors are `RelayError` with a `code`                                                                                                           |
+| `stateThrottleMs` | Minimum interval between state broadcasts. Defaults to 50ms here (not the LAN default of 33ms) so a continuously updating game stays inside the relay's per-connection rate limit        |
 
 Instance members:
 

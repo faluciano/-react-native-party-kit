@@ -84,15 +84,33 @@ export function resolveWebSocketUrl(
 /**
  * Compute the exponential-backoff delay (ms) for a reconnection attempt.
  *
- * `delay = min(baseDelay * 2^attempt, maxDelay)`, where `attempt` is the
- * zero-based count of reconnects already made.
+ * The ceiling is `min(baseDelay * 2^attempt, maxDelay)`, where `attempt` is
+ * the zero-based count of reconnects already made. Without `random` the delay
+ * is that ceiling. With `random` (a function returning a number in `[0, 1)`,
+ * such as `Math.random`) the delay is spread uniformly below it ("full
+ * jitter"), so phones that lost the same host at the same moment do not all
+ * come back at the same moment too.
  */
 export function computeBackoffDelay(
   attempt: number,
   baseDelay: number,
   maxDelay: number,
+  random?: () => number,
 ): number {
-  return Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
+  const ceiling = Math.min(baseDelay * Math.pow(2, attempt), maxDelay);
+  return random ? Math.floor(random() * ceiling) : ceiling;
+}
+
+/**
+ * The delay (ms) between reconnection attempts once the exponential phase is
+ * used up: between half of `maxDelay` and all of it, so a steady retry stays
+ * slow and still spreads out.
+ */
+export function computeSteadyRetryDelay(
+  maxDelay: number,
+  random: () => number = Math.random,
+): number {
+  return Math.floor(maxDelay * (0.5 + random() * 0.5));
 }
 
 /** Inputs to the {@link shouldReconnect} decision. */
