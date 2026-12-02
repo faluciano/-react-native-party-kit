@@ -467,17 +467,17 @@ bun run coverage            # enforce floors (used in CI)
 bun run scripts/check-coverage.ts --report   # print numbers without failing
 ```
 
-Current own-`src/` coverage (lines / functions):
+Enforced own-`src/` coverage floors (lines / functions):
 
-| Package     | Lines    | Functions |
-| ----------- | -------- | --------- |
-| `core`      | ~85%     | ~91%      |
-| `runtime`   | ~100%    | ~96%      |
-| `client`    | ~36%     | ~75%      |
-| `host`      | ~100%    | ~93%      |
-| `cli`       | ~67%     | ~73%      |
-| `devtools`  | ~99%     | ~83%      |
-| **overall** | **~83%** | **~91%**  |
+| Package    | Lines | Functions |
+| ---------- | ----- | --------- |
+| `core`     | 82%   | 88%       |
+| `runtime`  | 95%   | 90%       |
+| `client`   | 80%   | 88%       |
+| `host`     | 95%   | 90%       |
+| `cli`      | 60%   | 68%       |
+| `devtools` | 95%   | 80%       |
+| `display`  | 90%   | 90%       |
 
 Floors live in `scripts/check-coverage.ts` — ratchet them up as coverage
 improves; never lower them without a good reason.

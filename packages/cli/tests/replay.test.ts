@@ -251,4 +251,122 @@ export const gameReducer = (state, action) =>
 
     expect(JSON.parse(logs.join("\n")).finalState.count).toBe(3);
   });
+
+  test("exits cleanly when recording JSON is null or primitive", async () => {
+    fs.writeFileSync(recordingPath, "null");
+    mockExit();
+    const replay = await loadReplay();
+
+    let thrown: unknown;
+    try {
+      await replay.parseAsync([recordingPath, reducerPath], {
+        from: "user",
+      });
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect((thrown as ExitError).code).toBe(1);
+    expect(errors.join("\n")).toContain("Invalid recording format");
+  });
+
+  test("exits cleanly when an action entry is missing action.type", async () => {
+    fs.writeFileSync(
+      recordingPath,
+      JSON.stringify({
+        initialState: { status: "lobby", players: {}, count: 0 },
+        actions: [{ action: { payload: 1 }, timestamp: 1000 }],
+        startTimestamp: 500,
+      }),
+    );
+    mockExit();
+    const replay = await loadReplay();
+
+    let thrown: unknown;
+    try {
+      await replay.parseAsync([recordingPath, reducerPath], {
+        from: "user",
+      });
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect((thrown as ExitError).code).toBe(1);
+    expect(errors.join("\n")).toContain("Action at index 0");
+  });
+
+  test("falls back cleanly when startTimestamp is missing so duration is never NaN", async () => {
+    fs.writeFileSync(
+      recordingPath,
+      JSON.stringify({
+        initialState: { status: "lobby", players: {}, count: 0 },
+        actions: [
+          { action: { type: "INC" }, timestamp: 1000 },
+          { action: { type: "INC" }, timestamp: 2500 },
+        ],
+      }),
+    );
+
+    const replay = await loadReplay();
+    await replay.parseAsync([recordingPath, reducerPath, "--json"], {
+      from: "user",
+    });
+
+    const output = JSON.parse(logs.join("\n"));
+    expect(output.duration).toBe(1500);
+    expect(output.finalState.count).toBe(2);
+  });
+
+  test("exits with a clean message when the reducer file does not exist", async () => {
+    mockExit();
+    const replay = await loadReplay();
+
+    let thrown: unknown;
+    try {
+      await replay.parseAsync(
+        [recordingPath, path.join(tmpDir, "missing-reducer.mjs")],
+        { from: "user" },
+      );
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect((thrown as ExitError).code).toBe(1);
+    expect(errors.join("\n")).toContain("Reducer file not found");
+  });
+
+  test("supports CJS default-object exports with reducer or gameReducer", async () => {
+    const cjsReducer = path.join(tmpDir, "cjs-default.mjs");
+    fs.writeFileSync(
+      cjsReducer,
+      `export default {
+  gameReducer(state, action) {
+    return action.type === "INC"
+      ? { ...state, count: (state.count ?? 0) + 1 }
+      : state;
+  },
+};
+`,
+    );
+
+    const replay = await loadReplay();
+    await replay.parseAsync([recordingPath, cjsReducer, "--json"], {
+      from: "user",
+    });
+
+    expect(JSON.parse(logs.join("\n")).finalState.count).toBe(3);
+  });
+
+  test("human-readable --snapshots prints each intermediate snapshot", async () => {
+    const replay = await loadReplay();
+    await replay.parseAsync([recordingPath, reducerPath, "--snapshots"], {
+      from: "user",
+    });
+
+    const text = logs.join("\n");
+    expect(text).toContain("Snapshots (3):");
+    expect(text).toContain("[0]");
+    expect(text).toContain("[2]");
+    expect(text).toContain('"count":3');
+  });
 });

@@ -51,6 +51,11 @@ export function createProgram(): Command {
     .option("-n, --count <number>", "Number of bots", "4")
     .option("-u, --url <url>", "WebSocket URL of host", DEFAULT_SIMULATE_URL)
     .option("-i, --interval <ms>", "Action interval in ms", "1000")
+    .option("-a, --action <type>", "Action type bots send", "RANDOM_ACTION")
+    .option(
+      "-p, --payload <json>",
+      "JSON payload for bot actions (default: random number)",
+    )
     .action(async (_options, command) => {
       const { simulateCommand } = await import("./commands/simulate");
       await simulateCommand.parseAsync(reconstructArgs(command), {
@@ -71,7 +76,10 @@ export function createProgram(): Command {
     .command("replay")
     .description("Replay a recorded game session against a reducer")
     .argument("<recording>", "Path to recording JSON file")
-    .argument("<reducer>", "Path to reducer module")
+    .argument(
+      "<reducer>",
+      "Path to reducer module (must export default, 'reducer', or 'gameReducer')",
+    )
     .option("--snapshots", "Output intermediate state snapshots")
     .option("--json", "Output as formatted JSON")
     .action(async (recording, reducer, _options, command) => {
@@ -118,7 +126,7 @@ export function createProgram(): Command {
  *
  * Positional arguments are forwarded separately by each command's action.
  */
-function reconstructArgs(command: Command): string[] {
+export function reconstructArgs(command: Command): string[] {
   const args: string[] = [];
   const opts = command.opts();
 

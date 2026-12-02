@@ -3,6 +3,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { toErrorMessage } from "@couch-kit/core";
 
+/**
+ * Converts a directory name (from `path.basename(targetDir)`) into a valid
+ * lowercase npm package name, falling back to `"web-controller"` if empty.
+ */
+export function sanitizePackageName(raw: string): string {
+  const sanitized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[._-]+/, "")
+    .replace(/[.-]+$/, "")
+    .slice(0, 214);
+  return sanitized.length > 0 ? sanitized : "web-controller";
+}
+
 function detectPackageManager(): string {
   // Check for bun runtime
   if (typeof Bun !== "undefined") return "bun";
@@ -32,8 +48,9 @@ export const initCommand = new Command("init")
       fs.mkdirSync(targetDir, { recursive: true });
 
       // Create minimal Vite + React + TS scaffold
+      const packageName = sanitizePackageName(path.basename(targetDir));
       const packageJson = {
-        name,
+        name: packageName,
         private: true,
         version: "0.0.0",
         type: "module",
@@ -175,6 +192,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 interface ImportMetaEnv {
   /** WebSocket URL of your relay, for joining by room code away from the TV. */
   readonly VITE_RELAY_URL?: string;
+  /** Explicit host WebSocket URL (e.g. ws://localhost:8082/ws) for local dev on a laptop. */
+  readonly VITE_DEV_WS_URL?: string;
 }
 
 interface ImportMeta {
@@ -196,16 +215,29 @@ import {
 } from '@couch-kit/client';
 import { gameReducer, initialState } from './reducer';
 
+function isLocalhost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 // One build for both ways of playing:
 //  - served by the TV app on the local network: connects straight to the TV
 //  - hosted on the web and opened with ?room=CODE: connects through your relay
+//  - local laptop dev: set VITE_DEV_WS_URL=ws://<host-ip>:8082/ws
 // Do not swap this for createRelayTransport alone: a relay-only controller
 // bundled into the TV app cannot join the TV that serves it.
 function App() {
   const { roomId, setRoomId, clearRoomId } = useRelayRoom();
+  const relayUrl = import.meta.env.VITE_RELAY_URL;
   const transport = useMemo(
-    () => createAutoTransport({ relayUrl: import.meta.env.VITE_RELAY_URL, roomId }),
-    [roomId],
+    () =>
+      createAutoTransport({
+        relayUrl,
+        url: import.meta.env.VITE_DEV_WS_URL,
+        roomId,
+      }),
+    [relayUrl, roomId],
   );
 
   if (transport.kind === 'none') {
@@ -214,6 +246,22 @@ function App() {
         <Page>
           <p>This controller was built without a relay URL, so it cannot join by room code.</p>
           <p>Set VITE_RELAY_URL when building, or open the page from the TV's QR code.</p>
+          <button type="button" onClick={clearRoomId} style={buttonStyle}>
+            Clear room code
+          </button>
+        </Page>
+      );
+    }
+    if (!relayUrl && isLocalhost()) {
+      return (
+        <Page>
+          <p>Running on localhost without a host connection.</p>
+          <p>To connect during development, choose one of:</p>
+          <ul>
+            <li>Open the controller from your TV host's QR code or LAN URL.</li>
+            <li>Set VITE_DEV_WS_URL (for example ws://localhost:8082/ws) to connect directly to a local host.</li>
+            <li>Set VITE_RELAY_URL to join by room code through a relay.</li>
+          </ul>
         </Page>
       );
     }
@@ -237,7 +285,7 @@ function Controller({ transport, onLeave }: { transport: ConnectableAutoTranspor
     return (
       <Page>
         <p>{joinError}</p>
-        <button onClick={onLeave} style={buttonStyle}>Enter another code</button>
+        <button type="button" onClick={onLeave} style={buttonStyle}>Enter another code</button>
       </Page>
     );
   }
@@ -249,6 +297,7 @@ function Controller({ transport, onLeave }: { transport: ConnectableAutoTranspor
       </p>
       <p>Score: {state.score}</p>
       <button
+        type="button"
         disabled={status !== 'connected' || !playerId}
         onClick={() => sendAction({ type: 'SCORE' })}
         style={buttonStyle}

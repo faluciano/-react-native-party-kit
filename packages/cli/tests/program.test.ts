@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Command, Option } from "commander";
-import { createProgram } from "../src/program";
+import { Command, type Option } from "commander";
+import { createProgram, reconstructArgs } from "../src/program";
 import { bundleCommand } from "../src/commands/bundle";
 import { simulateCommand } from "../src/commands/simulate";
 import { initCommand } from "../src/commands/init";
@@ -48,4 +48,56 @@ describe("top-level program", () => {
       );
     });
   }
+});
+
+describe("reconstructArgs", () => {
+  function parseWith(optionsSetup: (cmd: Command) => Command, argv: string[]) {
+    const cmd = optionsSetup(new Command("test"));
+    cmd.parse(argv, { from: "user" });
+    return reconstructArgs(cmd);
+  }
+
+  test("omits options that kept their defaults", () => {
+    const args = parseWith(
+      (cmd) =>
+        cmd
+          .option("-p, --port <port>", "Port", "5173")
+          .option("--no-host", "No host")
+          .option("--open", "Open", false),
+      [],
+    );
+    expect(args).toEqual([]);
+  });
+
+  test("round-trips value options, positive booleans, and negated booleans", () => {
+    const args = parseWith(
+      (cmd) =>
+        cmd
+          .option("-s, --source <path>", "Source", "./web")
+          .option("-o, --output <path>", "Output", "./out")
+          .option("--no-build", "Skip build")
+          .option("--force", "Force"),
+      ["-s", "./app", "--no-build", "--force"],
+    );
+    expect(args).toEqual(["--source", "./app", "--no-build", "--force"]);
+  });
+
+  test("forwards simulate --action and --payload options cleanly", () => {
+    const args = parseWith(
+      (cmd) =>
+        cmd
+          .option("-n, --count <number>", "Count", "4")
+          .option("-a, --action <type>", "Action", "RANDOM_ACTION")
+          .option("-p, --payload <json>", "Payload"),
+      ["-n", "2", "--action", "BUZZ", "--payload", '{"points":1}'],
+    );
+    expect(args).toEqual([
+      "--count",
+      "2",
+      "--action",
+      "BUZZ",
+      "--payload",
+      '{"points":1}',
+    ]);
+  });
 });
