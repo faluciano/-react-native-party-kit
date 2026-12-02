@@ -6,7 +6,12 @@
  * instance and point every game's display + phones at it (see README).
  */
 import { clientIp } from "./client-ip";
-import { RelayRooms, type RelayConnection } from "./rooms";
+import { FailedJoinGuard } from "./join-guard";
+import {
+  RelayRooms,
+  ROOM_NOT_FOUND_REASON,
+  type RelayConnection,
+} from "./rooms";
 
 interface SocketData {
   id: string;
@@ -39,6 +44,14 @@ const trustProxyHeader = process.env.TRUST_PROXY_HEADER;
 /** Live connection count per IP, used to cap concurrent sockets. */
 const ipCounts = new Map<string, number>();
 
+/**
+ * Refuses an address whose joins keep naming rooms that do not exist: more
+ * than `MAX_FAILED_JOINS_PER_MINUTE` (default 10) blocks it for a minute.
+ */
+const joinGuard = new FailedJoinGuard(
+  Number(process.env.MAX_FAILED_JOINS_PER_MINUTE ?? 10),
+);
+
 function originAllowed(req: Request): boolean {
   if (allowedOrigins.length === 0) return true;
   const origin = req.headers.get("origin");
@@ -64,6 +77,9 @@ const server = Bun.serve<SocketData>({
     );
     if ((ipCounts.get(ip) ?? 0) >= maxConnectionsPerIp) {
       return new Response("Too many connections", { status: 429 });
+    }
+    if (joinGuard.blocked(ip)) {
+      return new Response("Too many failed joins", { status: 429 });
     }
 
     const upgraded = server.upgrade(req, {
@@ -108,7 +124,10 @@ const server = Bun.serve<SocketData>({
       }
       // Abusive load and dead-end joins are both shed by closing the socket;
       // the core already sent the matching ERROR frame.
-      if (close) ws.close(close.code, close.reason);
+      if (close) {
+        if (close.reason === ROOM_NOT_FOUND_REASON) joinGuard.fail(ws.data.ip);
+        ws.close(close.code, close.reason);
+      }
     },
     close(ws, code) {
       const next = (ipCounts.get(ws.data.ip) ?? 1) - 1;
@@ -126,5 +145,6 @@ const server = Bun.serve<SocketData>({
 // End rooms whose host dropped and never came back. Once a second is plenty
 // against a grace period measured in tens of seconds.
 setInterval(() => rooms.expireAbandonedRooms(), 1000);
+setInterval(() => joinGuard.sweep(), 60_000);
 
 console.log(`Couch Kit relay listening on :${server.port}`);

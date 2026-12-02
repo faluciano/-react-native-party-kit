@@ -36,6 +36,14 @@ export interface GameHostConfig<
    * Defaults to 256 KiB.
    */
   maxMessageBytes?: number;
+  /** Most phone connections held at once. Defaults to 64. */
+  maxConnections?: number;
+  /**
+   * Extra page origins allowed to open the game socket, besides pages served
+   * from the local network (the TV's own controller, a dev server). A public
+   * website is refused unless listed here.
+   */
+  allowedOrigins?: readonly string[];
 }
 
 interface GameHostContextValue<S extends IGameState, A extends IAction> {
@@ -106,6 +114,9 @@ export function GameHostProvider<S extends IGameState, A extends IAction>({
 
   const shutdownRef = useRef<Promise<void>>(Promise.resolve());
   const [wsError, setWsError] = useState<Error | null>(null);
+  // A stable key: an inline array would otherwise restart the server on
+  // every render.
+  const allowedOriginsKey = (config.allowedOrigins ?? []).join("\n");
 
   useEffect(() => {
     let active = true;
@@ -115,6 +126,8 @@ export function GameHostProvider<S extends IGameState, A extends IAction>({
       port,
       debug: config.debug,
       maxMessageBytes: config.maxMessageBytes,
+      maxConnections: config.maxConnections,
+      allowedOrigins: allowedOriginsKey ? allowedOriginsKey.split("\n") : [],
     });
 
     server.on("listening", (listeningPort) => {
@@ -190,7 +203,13 @@ export function GameHostProvider<S extends IGameState, A extends IAction>({
     // Restart when what the server listens with changes, or a new HTTP port
     // would break the WS = HTTP + 2 convention phones rely on. shutdownRef
     // makes each start wait for the previous server to stop.
-  }, [httpPort, config.wsPort, config.maxMessageBytes]);
+  }, [
+    httpPort,
+    config.wsPort,
+    config.maxMessageBytes,
+    config.maxConnections,
+    allowedOriginsKey,
+  ]);
 
   const dispatch = useCallback(
     (action: A) => {

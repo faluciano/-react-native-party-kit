@@ -46,6 +46,9 @@ export const MAX_MESSAGE_BYTES = 256 * 1024;
 /** RFC 6455 "policy violation" — the client did something it isn't allowed to. */
 export const RELAY_CLOSE_POLICY = 1008;
 
+/** Close reason for a `JOIN_ROOM` that named a room which does not exist. */
+export const ROOM_NOT_FOUND_REASON = "Room not found";
+
 /**
  * The room's host disconnected, taking the room with it. Application-defined
  * (4000-4999). No ERROR frame precedes it: clients that predate this code just
@@ -109,10 +112,43 @@ export interface RelayLimits {
    * every player's messages (a `PONG` per `PING`, an `ERROR` per rejected
    * action), so its legitimate rate scales with the players. Holding it to the
    * per-player budget let one chatty phone push the display over the limit, and
-   * closing the host closes the whole room. The default covers a full room with
-   * every player at the runtime's limit (16 × 61 replies) plus broadcasts.
+   * closing the host closes the whole room. It must stay above
+   * {@link RelayLimits.roomPlayerMessagesPerWindow}, which bounds the replies
+   * the players can cause, with room left for the host's own broadcasts.
    */
   hostMessagesPerWindow: number;
+  /**
+   * Player messages forwarded to a room's host within
+   * {@link RelayLimits.rateWindowMs}, all players together. Past it, messages
+   * are dropped (not forwarded) until the window moves on; nobody is closed.
+   *
+   * This is what keeps players from spending the host's budget for it. The
+   * host answers each message it is handed at most once, so its replies can
+   * never exceed this number, however many connections the messages came
+   * from. A per-connection limit alone does not give that: every new
+   * connection arrives with a fresh allowance, so a client that keeps
+   * reconnecting could make the host answer without bound, and a host over
+   * its budget is closed, ending the room for everyone. The default covers a
+   * full room with every player at the runtime's own limit (16 × 60).
+   */
+  roomPlayerMessagesPerWindow: number;
+  /**
+   * Messages a host may send, within {@link RelayLimits.rateWindowMs}, while
+   * its room has no players. They have no reader and are not relayed; a
+   * display host never sends them. A few are tolerated (a reply racing the
+   * last player's departure); past the budget the host is closed, so an empty
+   * room cannot be used to burn relay capacity.
+   */
+  hostIdleMessagesPerWindow: number;
+  /**
+   * `JOIN_ROOM`s one room accepts within {@link RelayLimits.joinWindowMs}.
+   * Generous for people (a full room joining at once, twice over) and tight
+   * for a script cycling connections. Past it the join is refused with
+   * `RATE_LIMITED` and that socket is closed.
+   */
+  joinsPerRoomWindow: number;
+  /** Window for {@link RelayLimits.joinsPerRoomWindow}, in ms. */
+  joinWindowMs: number;
   /**
    * How long a room outlives a host that dropped without closing its socket —
    * a display whose Wi-Fi blinked, say — waiting for it to resume with the
@@ -128,7 +164,11 @@ export const DEFAULT_LIMITS: RelayLimits = {
   maxRooms: 1000,
   maxPlayersPerRoom: 16,
   messagesPerWindow: 75,
-  hostMessagesPerWindow: 1200,
+  hostMessagesPerWindow: 1600,
+  roomPlayerMessagesPerWindow: 1000,
+  hostIdleMessagesPerWindow: 20,
+  joinsPerRoomWindow: 40,
+  joinWindowMs: 10_000,
   hostResumeGraceMs: 30_000,
   rateWindowMs: 1000,
 };
@@ -248,6 +288,12 @@ interface Room {
   /** Phone messages waiting for an absent host, oldest first. */
   held: { from: string; data: string }[];
   heldBytes: number;
+  /** Timestamps of player messages forwarded to the host (aggregate limit). */
+  forwarded: number[];
+  /** Timestamps of messages the host sent while the room was empty. */
+  idleHost: number[];
+  /** Timestamps of recent JOIN_ROOMs. */
+  joins: number[];
 }
 
 /**
@@ -356,6 +402,9 @@ export class RelayRooms {
         hostGoneAt: state.hostGoneAt,
         held: [],
         heldBytes: 0,
+        forwarded: [],
+        idleHost: [],
+        joins: [],
       });
     }
     for (const { conn, roomId: raw, role } of entries) {
@@ -436,15 +485,54 @@ export class RelayRooms {
       case RelayMessageTypes.JOIN_ROOM:
         return this.joinRoom(conn, msg.roomId);
       case RelayMessageTypes.DATA:
-        this.routeData(conn, msg.data, msg.to);
+      case RelayMessageTypes.DATA_MULTI: {
+        const idle = this.idleHostClose(conn);
+        if (idle !== undefined) return idle;
+        if (msg.type === RelayMessageTypes.DATA) {
+          this.routeData(conn, msg.data, msg.to);
+        } else {
+          this.routeMulti(conn, msg.payloads);
+        }
         break;
-      case RelayMessageTypes.DATA_MULTI:
-        this.routeMulti(conn, msg.payloads);
-        break;
+      }
       default:
         this.sendError(conn, RelayErrorCodes.MALFORMED, "Unknown message type");
     }
     return null;
+  }
+
+  /**
+   * Records `now` in a sliding window of timestamps and returns how many fall
+   * inside it. Timestamps arrive in order, so expired ones are at the front.
+   */
+  private hit(hits: number[], windowMs: number): number {
+    const t = this.now();
+    const cutoff = t - windowMs;
+    let expired = 0;
+    while (expired < hits.length && hits[expired] <= cutoff) expired++;
+    if (expired > 0) hits.splice(0, expired);
+    hits.push(t);
+    return hits.length;
+  }
+
+  /**
+   * A host talking to an empty room: nothing to relay. Returns `undefined`
+   * when this is not that case; otherwise `null` to drop the message, or the
+   * close once the host is over {@link RelayLimits.hostIdleMessagesPerWindow}.
+   */
+  private idleHostClose(conn: RelayConnection): RelayClose | null | undefined {
+    const mem = this.membership.get(conn.id);
+    if (mem?.role !== "host") return undefined;
+    const room = this.rooms.get(mem.roomId);
+    if (!room || room.players.size > 0) return undefined;
+    const count = this.hit(room.idleHost, this.limits.rateWindowMs);
+    if (count <= this.limits.hostIdleMessagesPerWindow) return null;
+    this.sendError(
+      conn,
+      RelayErrorCodes.RATE_LIMITED,
+      "Too many messages to an empty room",
+    );
+    return { code: RELAY_CLOSE_POLICY, reason: "Rate limited" };
   }
 
   /**
@@ -589,6 +677,9 @@ export class RelayRooms {
       hostGoneAt: null,
       held: [],
       heldBytes: 0,
+      forwarded: [],
+      idleHost: [],
+      joins: [],
     };
   }
 
@@ -730,7 +821,21 @@ export class RelayRooms {
     const room = this.rooms.get(roomId);
     if (!room) {
       this.sendError(conn, RelayErrorCodes.ROOM_NOT_FOUND, "Room not found");
-      return { code: RELAY_CLOSE_POLICY, reason: "Room not found" };
+      return { code: RELAY_CLOSE_POLICY, reason: ROOM_NOT_FOUND_REASON };
+    }
+    if (
+      this.hit(room.joins, this.limits.joinWindowMs) >
+      this.limits.joinsPerRoomWindow
+    ) {
+      // Left over the limit, the count would keep a patient attacker locked
+      // out but also every honest phone; the window slides, so it recovers.
+      room.joins.pop();
+      this.sendError(
+        conn,
+        RelayErrorCodes.RATE_LIMITED,
+        "Too many joins, try again shortly",
+      );
+      return { code: RELAY_CLOSE_POLICY, reason: "Rate limited" };
     }
     if (room.players.size >= this.limits.maxPlayersPerRoom) {
       // Not terminal, unlike a bad code: a slot can open up, so let the client
@@ -772,6 +877,17 @@ export class RelayRooms {
     if (mem.role === "player") {
       if (!room.host) {
         this.hold(room, conn.id, data);
+        return;
+      }
+      // Over the room's aggregate budget: dropped, so that the host is never
+      // made to answer more than its own budget allows (see
+      // RelayLimits.roomPlayerMessagesPerWindow). Not counted once over, so
+      // the window recovers as soon as the flood stops.
+      if (
+        this.hit(room.forwarded, this.limits.rateWindowMs) >
+        this.limits.roomPlayerMessagesPerWindow
+      ) {
+        room.forwarded.pop();
         return;
       }
       // Player -> host, tagged with the sender's id.

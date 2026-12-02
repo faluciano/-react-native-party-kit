@@ -44,11 +44,25 @@ export function frameByteLength(data: string | ArrayBuffer): number {
 export const MAX_PLAYER_NAME_LENGTH = 64;
 
 /**
- * Longest avatar string the runtime stores. The avatar is part of game state,
- * so it is re-sent to every player on every state update; anything larger than
- * a small icon is dropped rather than paid for on each broadcast.
+ * Largest avatar the runtime stores, in UTF-8 bytes. The avatar is part of
+ * game state, so it is re-sent to every player on every state update. It is
+ * meant for an emoji, an icon name or a short URL: a few large avatars would
+ * otherwise push every broadcast past a relay's frame limit and freeze the
+ * game for everyone.
  */
-export const MAX_PLAYER_AVATAR_LENGTH = 16 * 1024;
+export const MAX_PLAYER_AVATAR_BYTES = 256;
+
+/** @deprecated The limit is in bytes: use {@link MAX_PLAYER_AVATAR_BYTES}. */
+export const MAX_PLAYER_AVATAR_LENGTH = MAX_PLAYER_AVATAR_BYTES;
+
+/** Longest `id` a PING may carry; the id is echoed back in the PONG. */
+export const MAX_PING_ID_LENGTH = 64;
+
+/**
+ * C0 and C1 control characters. They have no place in a name or an avatar,
+ * and each one costs several bytes once JSON-escaped.
+ */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /** Display name used when a JOIN supplies a blank one. */
 export const DEFAULT_PLAYER_NAME = "Player";
@@ -67,20 +81,29 @@ function truncate(value: string, max: number): string {
  * {@link MAX_PLAYER_NAME_LENGTH}, and never blank.
  */
 export function sanitizePlayerName(name: string): string {
-  const trimmed = truncate(name.trim(), MAX_PLAYER_NAME_LENGTH).trim();
+  // Bounded before the regex runs, so a huge name costs a slice, not a scan.
+  const cleaned = name
+    .slice(0, MAX_PLAYER_NAME_LENGTH * 8)
+    .replace(CONTROL_CHARACTERS, "");
+  const trimmed = truncate(cleaned.trim(), MAX_PLAYER_NAME_LENGTH).trim();
   return trimmed.length > 0 ? trimmed : DEFAULT_PLAYER_NAME;
 }
 
 /**
- * Normalizes the player-supplied avatar from a JOIN. Anything that is not a
- * string of at most {@link MAX_PLAYER_AVATAR_LENGTH} characters is dropped.
+ * Normalizes the player-supplied avatar from a JOIN. Control characters are
+ * removed; anything that is not then a non-empty string of at most
+ * {@link MAX_PLAYER_AVATAR_BYTES} UTF-8 bytes is dropped.
  */
 export function sanitizePlayerAvatar(avatar: unknown): string | undefined {
   if (typeof avatar !== "string") return undefined;
-  if (avatar.length === 0 || avatar.length > MAX_PLAYER_AVATAR_LENGTH) {
+  // A string longer than the byte limit cannot fit, whatever it contains.
+  if (avatar.length === 0 || avatar.length > MAX_PLAYER_AVATAR_BYTES * 4) {
     return undefined;
   }
-  return avatar;
+  const cleaned = avatar.replace(CONTROL_CHARACTERS, "");
+  if (cleaned.length === 0) return undefined;
+  if (frameByteLength(cleaned) > MAX_PLAYER_AVATAR_BYTES) return undefined;
+  return cleaned;
 }
 
 type ClientMessageOf<TType extends ClientMessage["type"]> = Extract<
@@ -137,6 +160,8 @@ export function isValidClientMessage(
         typeof m.payload === "object" &&
         m.payload !== null &&
         typeof (m.payload as Record<string, unknown>).id === "string" &&
+        ((m.payload as Record<string, unknown>).id as string).length <=
+          MAX_PING_ID_LENGTH &&
         typeof (m.payload as Record<string, unknown>).timestamp === "number"
       );
     case MessageTypes.ASSETS_LOADED:

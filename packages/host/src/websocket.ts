@@ -28,6 +28,18 @@ export interface WebSocketConfig {
    */
   maxMessageBytes?: number;
   /**
+   * Most connections held at once; one more is closed with code 1013.
+   * Defaults to {@link DEFAULT_MAX_CONNECTIONS}. Bounds what any device on
+   * the network can make the TV hold open.
+   */
+  maxConnections?: number;
+  /**
+   * Extra `Origin` values (exact, e.g. `"https://controller.example.com"`)
+   * allowed to connect, besides pages served from the local network. See
+   * {@link isAllowedOrigin}.
+   */
+  allowedOrigins?: readonly string[];
+  /**
    * @deprecated No effect; use {@link WebSocketConfig.maxMessageBytes}, which
    * also caps what the native transport will buffer. This field will be
    * removed in a future major release. Do not set it.
@@ -46,6 +58,73 @@ export interface WebSocketConfig {
    * field will be removed in a future major release. Do not set it.
    */
   keepaliveTimeout?: number;
+}
+
+/** Default for {@link WebSocketConfig.maxConnections}. */
+export const DEFAULT_MAX_CONNECTIONS = 64;
+
+/** Whether a hostname is on the local network: where a controller page comes from. */
+function isLocalHostname(hostname: string): boolean {
+  if (hostname === "localhost" || hostname.endsWith(".local")) return true;
+  if (hostname === "[::1]") return true;
+  const parts = hostname.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
+    return false;
+  }
+  const [a, b] = parts.map(Number);
+  return (
+    a === 10 ||
+    a === 127 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254)
+  );
+}
+
+/**
+ * Whether a WebSocket upgrade with this `Origin` header may connect.
+ *
+ * Browsers send the page's origin and let any page open a socket to any
+ * address, so without this check a website a guest happens to have open could
+ * join the game on the TV and read its state. Allowed: no `Origin` at all
+ * (native apps, CLI tools, bots), a page served from the local network (the
+ * TV's own controller at `http://<tv-ip>:8080`, a dev server on a laptop), and
+ * anything listed in `allowedOrigins`. A public website, and the opaque
+ * `null` origin of sandboxed frames and `data:` pages, are refused.
+ */
+export function isAllowedOrigin(
+  origin: string | undefined,
+  allowedOrigins: readonly string[] = [],
+): boolean {
+  if (origin === undefined || origin === "") return true;
+  if (allowedOrigins.includes(origin)) return true;
+  const match = /^[a-z][a-z0-9+.-]*:\/\/(\[[^\]]*\]|[^/:?#]*)/i.exec(origin);
+  if (!match) return false;
+  return isLocalHostname(match[1].toLowerCase());
+}
+
+function headerValue(
+  headers: Record<string, string> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === name) return headers[key];
+  }
+  return undefined;
+}
+
+function closeQuietly(
+  ws: ServerWebSocket,
+  code: number,
+  reason: string,
+): Promise<void> {
+  return Promise.resolve()
+    .then(() => ws.close(code, reason))
+    .then(
+      () => undefined,
+      () => undefined,
+    );
 }
 
 /** Event map for type-safe event emission. */
@@ -68,12 +147,16 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
   private port: number;
   private debug: boolean;
   private maxMessageBytes: number;
+  private maxConnections: number;
+  private allowedOrigins: readonly string[];
 
   constructor(config: WebSocketConfig) {
     super();
     this.port = config.port;
     this.debug = !!config.debug;
     this.maxMessageBytes = config.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
+    this.maxConnections = config.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+    this.allowedOrigins = config.allowedOrigins ?? [];
     // Only `port`, `debug`, and `maxMessageBytes` are honored. `maxFrameSize`,
     // `keepaliveInterval`, and `keepaliveTimeout` are deprecated no-ops: the
     // nitro-http WebSocket transport does not expose these knobs, so they are
@@ -102,6 +185,18 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
     this.server.onWebSocket(
       DEFAULT_WS_PATH,
       (ws: ServerWebSocket, request: WebSocketConnectionRequest) => {
+        const origin = headerValue(request?.headers, "origin");
+        if (!isAllowedOrigin(origin, this.allowedOrigins)) {
+          this.log(`[WebSocket] Refused connection from origin ${origin}`);
+          void closeQuietly(ws, 1008, "Origin not allowed");
+          return;
+        }
+        if (this.clients.size >= this.maxConnections) {
+          this.log("[WebSocket] Refused connection: server full");
+          void closeQuietly(ws, 1013, "Server full");
+          return;
+        }
+
         const socketId = generateId();
         this.log(`[WebSocket] New connection: ${socketId}`, request);
 

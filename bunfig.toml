@@ -1,6 +1,10 @@
 [install]
 # Fall back to Node for problematic postinstall scripts
 auto = "fallback"
+# Never resolve to a version published less than 3 days ago (seconds). The
+# weekly lockfile refresh merges unreviewed and its install runs in the job
+# that can publish to npm; a hijacked release is usually pulled within days.
+minimumReleaseAge = 259200
 
 [install.lockfile]
 # Generate lockfile for reproducible builds

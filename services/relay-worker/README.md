@@ -36,13 +36,19 @@ and the router tries another, up to five times. The display learns its code from
 
 On top of the shared core's limits (see `../relay/README.md`):
 
-| Limit                         | Default                                            | On breach        |
-| ----------------------------- | -------------------------------------------------- | ---------------- |
-| New connections / IP / minute | 60 (`ratelimits` in `wrangler.jsonc`)              | `429` on upgrade |
-| Sockets per room              | 33 (16 players + display + slack for dead sockets) | `503` on upgrade |
+| Limit                            | Default                                            | On breach                                    |
+| -------------------------------- | -------------------------------------------------- | -------------------------------------------- |
+| New connections / IP / minute    | 60 (`ratelimits` in `wrangler.jsonc`)              | `429` on upgrade                             |
+| New rooms (`/new`) / IP / minute | 6 (`MINT_LIMITER` in `wrangler.jsonc`)             | `429` on upgrade                             |
+| Sockets per room                 | 33 (16 players + display + slack for dead sockets) | `503` on upgrade                             |
+| Time to create or join           | 10 s                                               | Closed (`1008`) when the next socket arrives |
 
-The connection limit bounds the rate, not how many sockets stay open — that is
-what the per-room cap is for. A room whose display was still connected when the
+Both rate limits key an IPv6 address by its /64, since one subscriber holds
+the whole prefix. The connection limit bounds the rate, not how many sockets
+stay open — that is what the per-room cap is for. A socket that connects and
+then neither creates nor joins the room is closed once it is 10 seconds old, as
+the next socket arrives, so idle sockets cannot hold a room's capacity against
+its phones or its display resuming. A room whose display was still connected when the
 runtime restarted is cleaned up by a backstop alarm (12 h), which starts its
 grace period; otherwise nothing would ever wake it, and its code would stay
 taken.

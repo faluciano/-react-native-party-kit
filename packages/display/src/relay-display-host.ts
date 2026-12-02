@@ -146,6 +146,8 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
    */
   private resuming = false;
   private stopped = false;
+  /** An outbound message was too large and has been reported (see reportOversize). */
+  private oversizeReported = false;
   /** The room's resume credential, from `ROOM_CREATED`. */
   private resumeToken: string | null = null;
   /** When the connection dropped, while reconnecting. */
@@ -455,7 +457,39 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
       data: JSON.stringify(message),
     };
     if (to !== undefined) envelope.to = to;
-    this.ws.send(JSON.stringify(envelope));
+    let frame = JSON.stringify(envelope);
+
+    // The relay drops a frame over its limit and delivers nothing, so sending
+    // one only spends the display's rate budget. Measure first.
+    if (frameByteLength(frame) > DEFAULT_MAX_MESSAGE_BYTES) {
+      // A state update may carry the players' actions as an echo. The state
+      // is what matters: send it without them rather than not at all.
+      const slim = withoutEchoedActions(message);
+      if (slim) {
+        envelope.data = JSON.stringify(slim);
+        frame = JSON.stringify(envelope);
+      }
+      if (frameByteLength(frame) > DEFAULT_MAX_MESSAGE_BYTES) {
+        this.reportOversize(
+          `A ${message.type} message is larger than the relay's ` +
+            `${DEFAULT_MAX_MESSAGE_BYTES}-byte limit and was not sent. ` +
+            "Players will not see this update: the game state itself is too " +
+            "large (use `project` to send each player less).",
+        );
+        return;
+      }
+    }
+    this.oversizeReported = false;
+    this.ws.send(frame);
+  }
+
+  /** Reports a message that cannot be sent, once per run of failures. */
+  private reportOversize(message: string): void {
+    if (this.oversizeReported) return;
+    this.oversizeReported = true;
+    this.runtime.handleError(
+      new RelayError(RelayErrorCodes.MESSAGE_TOO_LARGE, message),
+    );
   }
 
   private handleRelayMessage(msg: RelayServerMessage): void {
@@ -531,4 +565,12 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
       // ROOM_JOINED is an acknowledgement; no action needed.
     }
   }
+}
+
+/** A STATE_UPDATE without its echoed actions, or `null` if there is nothing to drop. */
+function withoutEchoedActions(message: HostMessage): HostMessage | null {
+  if (message.type !== "STATE_UPDATE") return null;
+  if (!("action" in message.payload)) return null;
+  const { action: _dropped, ...payload } = message.payload;
+  return { ...message, payload };
 }

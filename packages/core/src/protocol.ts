@@ -59,6 +59,8 @@ export const ErrorCodes = {
   RATE_LIMITED: "RATE_LIMITED",
   /** The game's reducer threw on the action; the state is unchanged. */
   ACTION_FAILED: "ACTION_FAILED",
+  /** The game already holds its maximum number of players (`maxPlayers`). */
+  ROOM_FULL: "ROOM_FULL",
 } as const;
 
 /** One of the {@link ErrorCodes}. */

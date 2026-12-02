@@ -22,6 +22,7 @@ const ORIGIN = "http://localhost:5173";
  */
 const MAX_SOCKETS_PER_ROOM = 6;
 const RESUME_BACKSTOP_MS = 2_000;
+const UNJOINED_TIMEOUT_MS = 1_500;
 /** The relay core's `hostResumeGraceMs`. */
 const HOST_RESUME_GRACE_MS = 30_000;
 
@@ -52,6 +53,8 @@ async function start(): Promise<void> {
       `MAX_SOCKETS_PER_ROOM:${MAX_SOCKETS_PER_ROOM}`,
       "--var",
       `RESUME_BACKSTOP_MS:${RESUME_BACKSTOP_MS}`,
+      "--var",
+      `UNJOINED_TIMEOUT_MS:${UNJOINED_TIMEOUT_MS}`,
     ],
     {
       cwd: join(import.meta.dir, ".."),
@@ -302,6 +305,25 @@ describe("a room's limits", () => {
     await display.leave();
   });
 
+  test("clears out sockets that never joined, so they cannot hold its capacity", async () => {
+    const { peer: display } = await host("IDLE");
+    const idle: Peer[] = [];
+    for (let i = 1; i < MAX_SOCKETS_PER_ROOM; i++) {
+      idle.push(await Peer.open("/r/IDLE"));
+    }
+    // Full, and none of them has joined. Once they have sat past the timeout,
+    // the next arrival sweeps them out and gets in.
+    await Bun.sleep(UNJOINED_TIMEOUT_MS + 500);
+    const { peer: phone } = await join_("IDLE");
+    for (const peer of idle) expect(await peer.closed).toBe(1008);
+
+    // The display, which did create the room, was left alone.
+    display.send({ type: "DATA", data: "still here" });
+    expect((await phone.next()).data).toBe("still here");
+    await phone.leave();
+    await display.leave();
+  });
+
   test("refuses a CREATE_ROOM for a code other than the address", async () => {
     const peer = await Peer.open("/r/HERE");
     peer.send({ type: "CREATE_ROOM", roomId: "THERE" });
@@ -453,8 +475,32 @@ describe("after the relay loses its memory", () => {
   }, 150_000);
 });
 
-// Very last: this spends the whole connection budget of the address the tests
-// come from.
+// Very last: these spend the budgets of the address the tests come from.
+describe("the new-room limit", () => {
+  test("lets one address open only a few rooms a minute", async () => {
+    // Matches MINT_LIMITER in wrangler.jsonc.
+    const limit = 6;
+    const open: Peer[] = [];
+    let refused = false;
+    for (let attempt = 0; attempt <= limit; attempt++) {
+      try {
+        open.push(await Peer.open("/new"));
+      } catch {
+        refused = true;
+        break;
+      }
+    }
+    expect(refused).toBe(true);
+    expect(open.length).toBeGreaterThan(0);
+    expect(open.length).toBeLessThanOrEqual(limit);
+
+    // Joining an existing room is a different, larger budget.
+    const phone = await Peer.open("/r/NOSUCH");
+    await phone.leave();
+    await Promise.all(open.map((peer) => peer.leave()));
+  });
+});
+
 describe("the connection limit", () => {
   test("stops one address from opening sockets without end", async () => {
     // Matches `ratelimits` in wrangler.jsonc.

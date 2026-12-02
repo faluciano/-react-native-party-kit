@@ -480,6 +480,18 @@ export function useGameClient<S extends IGameState, A extends IAction>(
               drop("the host could not process the join");
               return;
             }
+            // The game is full. Final, like a full relay room: retrying would
+            // only knock on the same door, so close for good and give the UI
+            // the reason (`disconnectReason === "ROOM_FULL"`).
+            if (effect.error.code === ErrorCodes.ROOM_FULL && isCurrent()) {
+              handleClose(1008, ErrorCodes.ROOM_FULL);
+              try {
+                transport.close();
+              } catch {
+                // Already closing or closed.
+              }
+              return;
+            }
             break;
           case "actionResult":
             if (!effect.result.ok) {

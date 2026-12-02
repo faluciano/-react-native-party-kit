@@ -44,6 +44,22 @@ function toError(error: unknown): Error {
  */
 const MAX_QUEUED_ACTIONS = 64;
 
+/**
+ * Largest action (as JSON, in characters) echoed to the other players in a
+ * `STATE_UPDATE`, and the most echoed per update in total. The echo is a
+ * convenience for logs and animations; the state is what matters. Without a
+ * bound, a player could pad an action so that the update carrying it exceeds
+ * a relay's frame limit and is dropped for everyone.
+ */
+export const MAX_ECHOED_ACTION_CHARS = 2 * 1024;
+export const MAX_ECHOED_ACTIONS_TOTAL_CHARS = 16 * 1024;
+
+/**
+ * Default cap on players in a game, connected or waiting out their
+ * disconnect timeout. See {@link GameHostRuntimeConfig.maxPlayers}.
+ */
+export const DEFAULT_MAX_PLAYERS = 32;
+
 /** One connection's share of a {@link GameRuntimeTransport.sendMany} delivery. */
 export interface AddressedMessage {
   connectionId: string;
@@ -124,6 +140,15 @@ export interface GameHostRuntimeConfig<
   debug?: boolean;
   /** Timeout before a disconnected player is permanently removed. */
   disconnectTimeout?: number;
+  /**
+   * Most players the game holds, counting disconnected players still inside
+   * their `disconnectTimeout`. A JOIN from a new player beyond it is refused
+   * with `ROOM_FULL`; a returning player always gets back in. Default
+   * {@link DEFAULT_MAX_PLAYERS}. Each player is part of every broadcast, so
+   * without a cap anyone who can reach the host could grow the state until
+   * updates stop fitting in a frame.
+   */
+  maxPlayers?: number;
   /** Minimum interval between full-state broadcasts. */
   stateThrottleMs?: number;
   onPlayerJoined?: (playerId: string, name: string) => void;
@@ -155,6 +180,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   private readonly joinedConnections = new Set<string>();
   private readonly pendingJoins = new Set<string>();
   private actionQueue: unknown[] = [];
+  private actionQueueChars = 0;
   /**
    * Players who were connected, or waiting to be removed, when the runtime
    * stopped. Their removal is scheduled again when a transport is attached, so
@@ -293,7 +319,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     if (!isValidClientMessage(rawMessage)) {
       this.log(
         `[GameRuntime] Invalid message from ${connectionId}:`,
-        rawMessage,
+        redactSecret(rawMessage),
       );
       this.send(connectionId, {
         type: MessageTypes.ERROR,
@@ -306,7 +332,12 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     }
 
     const message = rawMessage;
-    this.log(`[GameRuntime] Msg from ${connectionId}:`, message);
+    if (this.config.debug) {
+      this.log(
+        `[GameRuntime] Msg from ${connectionId}:`,
+        redactSecret(message),
+      );
+    }
 
     switch (message.type) {
       case MessageTypes.JOIN: {
@@ -353,6 +384,23 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
           if (
             this.activeConnections.get(connectionId) !== connectionGeneration
           ) {
+            return;
+          }
+
+          // A new player, and the game is full. Players who left but may still
+          // come back count: their seats are what keeps the state bounded.
+          const maxPlayers = this.config.maxPlayers ?? DEFAULT_MAX_PLAYERS;
+          if (
+            !this.state.players[hashedId] &&
+            Object.keys(this.state.players).length >= maxPlayers
+          ) {
+            this.send(connectionId, {
+              type: MessageTypes.ERROR,
+              payload: {
+                code: ErrorCodes.ROOM_FULL,
+                message: "This game is full",
+              },
+            });
             return;
           }
 
@@ -497,10 +545,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
         // until some unrelated change flushed the lot. Projected games never
         // attach actions (see broadcastState), so nothing is queued for them.
         if (outcome === "changed" && !this.config.project) {
-          this.actionQueue.push(action);
-          if (this.actionQueue.length > MAX_QUEUED_ACTIONS) {
-            this.actionQueue.shift();
-          }
+          this.queueActionEcho(action);
         }
         break;
       }
@@ -597,6 +642,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     this.orphanedPlayers.push(...this.sessionManager.clearRemovalTimers());
     this.broadcastScheduler.cancel();
     this.actionQueue = [];
+    this.actionQueueChars = 0;
     this.rateLimiter.clear();
     this.activeConnections.clear();
     this.joinedConnections.clear();
@@ -739,12 +785,32 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     return project ? project(this.state, playerId) : this.state;
   }
 
+  /**
+   * Queues a player's action to ride along with the next state update, unless
+   * it is too large to be worth echoing (see {@link MAX_ECHOED_ACTION_CHARS}).
+   * The action was applied either way; only the echo is skipped.
+   */
+  private queueActionEcho(action: A): void {
+    if (this.actionQueue.length >= MAX_QUEUED_ACTIONS) return;
+    let chars: number;
+    try {
+      chars = JSON.stringify(action)?.length ?? 0;
+    } catch {
+      return;
+    }
+    if (chars === 0 || chars > MAX_ECHOED_ACTION_CHARS) return;
+    if (this.actionQueueChars + chars > MAX_ECHOED_ACTIONS_TOTAL_CHARS) return;
+    this.actionQueue.push(action);
+    this.actionQueueChars += chars;
+  }
+
   private readonly broadcastState = (): void => {
     const transport = this.transport;
     if (!transport) return;
 
     const actions = this.actionQueue;
     this.actionQueue = [];
+    this.actionQueueChars = 0;
     this.stateDirty = false;
 
     if (!this.config.project) {
@@ -837,4 +903,13 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
       console.log(...args);
     }
   }
+}
+
+/** A copy of a client message that is safe to log: a JOIN's secret is the player's credential. */
+function redactSecret(message: unknown): unknown {
+  if (typeof message !== "object" || message === null) return message;
+  const { payload } = message as { payload?: unknown };
+  if (typeof payload !== "object" || payload === null) return message;
+  if (!("secret" in payload)) return message;
+  return { ...message, payload: { ...payload, secret: "[redacted]" } };
 }
