@@ -1,5 +1,17 @@
 # @couch-kit/client
 
+## 0.22.1
+
+### Patch Changes
+
+- [#258](https://github.com/faluciano/react-native-couch-kit/pull/258) [`4b130aa`](https://github.com/faluciano/react-native-couch-kit/commit/4b130aabf91bde592a3759e81782689f381df2d4) Thanks [@faluciano](https://github.com/faluciano)! - **Security:** oversized broadcasts and full games are handled instead of failing silently.
+
+  - `@couch-kit/display`: a broadcast larger than the relay's 256 KiB frame limit is no longer sent only to be dropped. The display first retries without the echoed player actions; if the state itself is too large, it reports one `RelayError` (`MESSAGE_TOO_LARGE`) through `onError` and says what to do about it.
+  - `@couch-kit/client`: a `ROOM_FULL` error from the host is final. The client closes instead of retrying, and `disconnectReason` is `"ROOM_FULL"`.
+
+- Updated dependencies [[`4b130aa`](https://github.com/faluciano/react-native-couch-kit/commit/4b130aabf91bde592a3759e81782689f381df2d4)]:
+  - @couch-kit/core@0.11.3
+
 ## 0.22.0
 
 ### Minor Changes

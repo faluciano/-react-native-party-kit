@@ -1,5 +1,20 @@
 # @couch-kit/host
 
+## 2.3.0
+
+### Minor Changes
+
+- [#258](https://github.com/faluciano/react-native-couch-kit/pull/258) [`4b130aa`](https://github.com/faluciano/react-native-couch-kit/commit/4b130aabf91bde592a3759e81782689f381df2d4) Thanks [@faluciano](https://github.com/faluciano)! - **Security:** the TV's game socket now checks who is connecting.
+
+  - A WebSocket upgrade whose `Origin` is a public website (or the opaque `null` origin) is closed with 1008. Browsers let any page open a socket to any address, so a website a guest had open could join the game on the TV and read its state. Still allowed: clients that send no `Origin` (apps, bots, `couch-kit simulate`), and pages served from the local network — the TV's own controller, or a dev server on a laptop. List anything else in the new `allowedOrigins` config. `isAllowedOrigin` is exported.
+  - At most `maxConnections` sockets are held at once (new config, default 64); one more is closed with 1013.
+
+### Patch Changes
+
+- Updated dependencies [[`4b130aa`](https://github.com/faluciano/react-native-couch-kit/commit/4b130aabf91bde592a3759e81782689f381df2d4)]:
+  - @couch-kit/runtime@0.12.0
+  - @couch-kit/core@0.11.3
+
 ## 2.2.1
 
 ### Patch Changes

@@ -180,6 +180,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   private readonly joinedConnections = new Set<string>();
   private readonly pendingJoins = new Set<string>();
   private actionQueue: unknown[] = [];
+  private actionQueueChars = 0;
   /**
    * What each connection of a projected game was last sent, as JSON. A change
    * to one player's hand re-projects everyone, but most views come out the
