@@ -191,7 +191,6 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
     string,
     { view: unknown; json: string | undefined }
   >();
-  private actionQueueChars = 0;
   /**
    * Players who were connected, or waiting to be removed, when the runtime
    * stopped. Their removal is scheduled again when a transport is attached, so
