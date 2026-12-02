@@ -15,9 +15,6 @@ const CLI_ENTRY = path.resolve(import.meta.dir, "../src/index.ts");
  * `process.argv` on import, so it cannot be exercised in-process; spawning it
  * also covers the top-level proxy command -> lazily-loaded sub-command hop,
  * which is where the default URL used to get overridden.
- *
- * stdin is closed so `simulate` (which keeps itself alive via
- * `process.stdin.resume()`) exits as soon as its bots are spawned.
  */
 function runCli(args: string[]) {
   const result = Bun.spawnSync([process.execPath, CLI_ENTRY, ...args], {
@@ -126,9 +123,6 @@ describe("simulate bots", () => {
     const errSpy = spyOn(console, "error").mockImplementation((...args) => {
       errors.push(args.map(String).join(" "));
     });
-    const resumeSpy = spyOn(process.stdin, "resume").mockImplementation(
-      () => process.stdin,
-    );
     let onSigint: (() => void) | undefined;
     const onSpy = spyOn(process, "on").mockImplementation(((
       event: string,
@@ -143,6 +137,8 @@ describe("simulate bots", () => {
 
     try {
       const { simulateCommand } = await import("../src/commands/simulate");
+      simulateCommand.setOptionValue("action", "RANDOM_ACTION");
+      simulateCommand.setOptionValue("payload", undefined);
       await simulateCommand.parseAsync(
         [
           "--count",
@@ -189,7 +185,94 @@ describe("simulate bots", () => {
       }
       expect(logs).toContain("[Bot 0] Disconnected");
     } finally {
-      for (const spy of [logSpy, errSpy, resumeSpy, onSpy, exitSpy]) {
+      for (const spy of [logSpy, errSpy, onSpy, exitSpy]) {
+        spy.mockRestore();
+      }
+      server.stop(true);
+    }
+  });
+
+  test("supports custom --action and --payload and clears dropped bot intervals", async () => {
+    const received: { type: string; payload: Record<string, unknown> }[] = [];
+    let clientCount = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch(req, srv) {
+        return srv.upgrade(req)
+          ? undefined
+          : new Response(null, { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          clientCount++;
+          // Drop the first bot right after it joins to exercise per-bot timer cleanup.
+          if (clientCount === 1) {
+            setTimeout(() => ws.close(), 60);
+          }
+        },
+        message(_ws, raw) {
+          received.push(JSON.parse(String(raw)));
+        },
+      },
+    });
+
+    const clearIntervalSpy = spyOn(globalThis, "clearInterval");
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    let onSigint: (() => void) | undefined;
+    const onSpy = spyOn(process, "on").mockImplementation(((
+      event: string,
+      handler: () => void,
+    ) => {
+      if (event === "SIGINT") onSigint = handler;
+      return process;
+    }) as typeof process.on);
+    const exitSpy = spyOn(process, "exit").mockImplementation(
+      (() => undefined) as typeof process.exit,
+    );
+
+    try {
+      const { simulateCommand } = await import("../src/commands/simulate");
+      simulateCommand.setOptionValue("action", "RANDOM_ACTION");
+      simulateCommand.setOptionValue("payload", undefined);
+      await simulateCommand.parseAsync(
+        [
+          "--count",
+          "2",
+          "--interval",
+          "10",
+          "--url",
+          `ws://localhost:${server.port}`,
+          "--action",
+          "BUZZ",
+          "--payload",
+          '{"points":5}',
+        ],
+        { from: "user" },
+      );
+
+      const deadline = Date.now() + 5_000;
+      while (
+        Date.now() < deadline &&
+        !(
+          received.some((m) => m.type === MessageTypes.ACTION) &&
+          clearIntervalSpy.mock.calls.length > 0
+        )
+      ) {
+        await Bun.sleep(20);
+      }
+
+      const actionMsg = received.find((m) => m.type === MessageTypes.ACTION);
+      expect(actionMsg?.payload).toEqual({
+        type: "BUZZ",
+        payload: { points: 5 },
+      });
+      // First bot's close handler cleared its own interval while bot 2 stayed open.
+      expect(clearIntervalSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+      onSigint?.();
+    } finally {
+      for (const spy of [clearIntervalSpy, logSpy, errSpy, onSpy, exitSpy]) {
         spy.mockRestore();
       }
       server.stop(true);
@@ -202,9 +285,6 @@ describe("simulate bots", () => {
     const errSpy = spyOn(console, "error").mockImplementation((...args) => {
       errors.push(args.map(String).join(" "));
     });
-    const resumeSpy = spyOn(process.stdin, "resume").mockImplementation(
-      () => process.stdin,
-    );
     const onSpy = spyOn(process, "on").mockImplementation(
       (() => process) as typeof process.on,
     );
@@ -219,6 +299,8 @@ describe("simulate bots", () => {
 
     try {
       const { simulateCommand } = await import("../src/commands/simulate");
+      simulateCommand.setOptionValue("action", "RANDOM_ACTION");
+      simulateCommand.setOptionValue("payload", undefined);
       await simulateCommand.parseAsync(
         ["--count", "1", "--url", `ws://localhost:${port}`],
         { from: "user" },
@@ -242,7 +324,7 @@ describe("simulate bots", () => {
       }
       expect(exitSpy).toHaveBeenCalledWith(1);
     } finally {
-      for (const spy of [logSpy, errSpy, resumeSpy, onSpy, exitSpy]) {
+      for (const spy of [logSpy, errSpy, onSpy, exitSpy]) {
         spy.mockRestore();
       }
     }
@@ -259,5 +341,26 @@ describe("simulate argument validation", () => {
     const { exitCode, stderr } = runCli(["simulate", flag, value]);
     expect(exitCode).toBe(1);
     expect(stderr).toContain(`${flag} must be a whole number`);
+  });
+
+  test.each([["not-a-url"], ["http://localhost:8082/ws"]])(
+    "rejects invalid WebSocket URL %s",
+    (badUrl) => {
+      const { exitCode, stderr } = runCli(["simulate", "--url", badUrl]);
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("--url must be a valid ws:// or wss:// URL");
+    },
+  );
+
+  test("rejects invalid JSON for --payload", () => {
+    const { exitCode, stderr } = runCli([
+      "simulate",
+      "--count",
+      "0",
+      "--payload",
+      "{bad json",
+    ]);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("--payload must be valid JSON");
   });
 });

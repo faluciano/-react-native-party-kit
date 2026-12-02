@@ -37,8 +37,6 @@ function App() {
 | Prop               | Type                                                          | Default         | Description                              |
 | ------------------ | ------------------------------------------------------------- | --------------- | ---------------------------------------- |
 | `data`             | `DebugPanelData` (from `@couch-kit/client`)                   | **required**    | Debug data from `useDebugPanel`          |
-| `defaultCollapsed` | `boolean`                                                     | `false`         | Start collapsed                          |
+| `defaultCollapsed` | `boolean`                                                     | `true`          | Start collapsed                          |
 | `position`         | `"top-left" \| "top-right" \| "bottom-left" \| "bottom-right"` | `"bottom-right"` | Screen corner to anchor the panel        |
 | `maxHeight`        | `number`                                                      | `400`           | Maximum pixel height of the panel body   |
-
-```

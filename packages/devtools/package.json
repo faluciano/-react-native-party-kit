@@ -2,6 +2,7 @@
   "name": "@couch-kit/devtools",
   "version": "3.0.4",
   "description": "Developer tooling and debug overlay for Couch Kit games",
+  "type": "module",
   "main": "./dist/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
@@ -13,7 +14,7 @@
   },
   "sideEffects": false,
   "scripts": {
-    "build": "NODE_ENV=production bun build ./src/index.ts --outdir ./dist --target browser --external react --external @couch-kit/client --external @couch-kit/core && tsc -p tsconfig.build.json && bun run verify-build",
+    "build": "bun -e \"const r=Bun.spawnSync([process.execPath,'build','./src/index.ts','--outdir','./dist','--target','browser','--external','react','--external','@couch-kit/client'],{env:{...process.env,NODE_ENV:'production'},stdio:['inherit','inherit','inherit']});process.exit(r.exitCode??1)\" && tsc -p tsconfig.build.json && bun run verify-build",
     "verify-build": "node -e \"const s=require('fs').readFileSync('./dist/index.js','utf8');if(!s.includes('function DebugOverlay'))throw new Error('dist/index.js is missing DebugOverlay — empty bundle');if(s.includes('jsx-dev-runtime'))throw new Error('dist/index.js uses react/jsx-dev-runtime — build with NODE_ENV=production');\"",
     "prepublishOnly": "bun run build",
     "test": "bun test",
@@ -30,7 +31,6 @@
   "dependencies": {},
   "devDependencies": {
     "@couch-kit/client": "workspace:*",
-    "@couch-kit/core": "workspace:*",
     "@happy-dom/global-registrator": "^21.0.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.2",

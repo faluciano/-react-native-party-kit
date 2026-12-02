@@ -52,6 +52,28 @@ function isWithin(child: string, parent: string): boolean {
 }
 
 /**
+ * Resolves symlinks along existing prefixes of `targetPath` so safety checks
+ * cannot be bypassed through symlinked directories or parents.
+ */
+function resolveRealPath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const tail: string[] = [];
+  let current = resolved;
+
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return resolved;
+    }
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+
+  const realBase = fs.realpathSync(current);
+  return tail.length > 0 ? path.join(realBase, ...tail) : realBase;
+}
+
+/**
  * Why clearing `targetDir` would be unsafe, or `null` if it is fine. The
  * target is deleted recursively, so a mistyped `--output` (`-o .`, or the
  * Android assets folder without `/www`) must not take a project with it.
@@ -62,17 +84,24 @@ export function unsafeTargetReason(
   cwd: string,
   force: boolean,
 ): string | null {
-  if (path.parse(targetDir).root === targetDir) {
+  const realTarget = resolveRealPath(targetDir);
+  const realSource = resolveRealPath(sourceDir);
+  const realCwd = resolveRealPath(cwd);
+
+  if (path.parse(realTarget).root === realTarget) {
     return "it is the filesystem root";
   }
-  if (isWithin(cwd, targetDir)) {
+  if (isWithin(realCwd, realTarget)) {
     return "it is the current directory or one of its parents";
   }
-  if (isWithin(sourceDir, targetDir)) {
+  if (isWithin(realSource, realTarget)) {
     return "it contains the controller source";
   }
-  if (isWithin(targetDir, sourceDir)) {
+  if (isWithin(realTarget, realSource)) {
     return "it is inside the controller source";
+  }
+  if (fs.existsSync(targetDir) && !fs.lstatSync(targetDir).isDirectory()) {
+    return "it exists and is not a directory";
   }
   if (force || !fs.existsSync(targetDir)) return null;
   const entries = fs.readdirSync(targetDir);

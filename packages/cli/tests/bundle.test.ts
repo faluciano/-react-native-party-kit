@@ -144,4 +144,56 @@ describe("bundle output guard", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("refuses an existing file target unconditionally even with --force", async () => {
+    const { unsafeTargetReason } = await import("../src/commands/bundle");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "couch-kit-guard-"));
+    const source = path.join(root, "web-controller");
+    const existingFile = path.join(root, "important.txt");
+    fs.mkdirSync(source);
+    fs.writeFileSync(existingFile, "keep me");
+    try {
+      expect(unsafeTargetReason(existingFile, source, root, false)).toContain(
+        "not a directory",
+      );
+      expect(unsafeTargetReason(existingFile, source, root, true)).toContain(
+        "not a directory",
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves symlinks so symlinked targets cannot escape safety checks", async () => {
+    const { unsafeTargetReason } = await import("../src/commands/bundle");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "couch-kit-guard-"));
+    const source = path.join(root, "web-controller");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(source);
+    fs.mkdirSync(outside);
+    const linkToSource = path.join(root, "link-to-source");
+    const linkToRoot = path.join(root, "link-to-root");
+    const linkToOutside = path.join(root, "link-to-outside");
+    fs.symlinkSync(source, linkToSource);
+    fs.symlinkSync(root, linkToRoot);
+    fs.symlinkSync(outside, linkToOutside);
+    try {
+      expect(
+        unsafeTargetReason(
+          path.join(linkToSource, "nested"),
+          source,
+          root,
+          true,
+        ),
+      ).toContain("inside the controller source");
+      expect(unsafeTargetReason(linkToRoot, source, root, true)).toContain(
+        "current directory",
+      );
+      expect(unsafeTargetReason(linkToOutside, source, root, true)).toContain(
+        "not a directory",
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

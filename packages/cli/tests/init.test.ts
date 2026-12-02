@@ -228,4 +228,42 @@ describe("init command", () => {
     expect((thrown as ExitError).code).toBe(1);
     expect(errors.join("\n")).toContain("already exists");
   });
+
+  test("sanitizes package.json name from nested or relative directory paths", async () => {
+    const { initCommand, sanitizePackageName } =
+      await import("../src/commands/init");
+    await initCommand.parseAsync(["./apps/My Controller!"], { from: "user" });
+
+    const pkg = JSON.parse(
+      fs.readFileSync(
+        path.join(tmpDir, "apps", "My Controller!", "package.json"),
+        "utf-8",
+      ),
+    );
+    expect(pkg.name).toBe("my-controller");
+
+    expect(sanitizePackageName("My Cool Game!")).toBe("my-cool-game");
+    expect(sanitizePackageName("..hidden..")).toBe("hidden");
+    expect(sanitizePackageName("___")).toBe("web-controller");
+  });
+
+  test("wires VITE_DEV_WS_URL and provides an escape hatch from NO_RELAY_URL", async () => {
+    const { initCommand } = await import("../src/commands/init");
+    await initCommand.parseAsync(["dev-controller"], { from: "user" });
+
+    const app = fs.readFileSync(
+      path.join(tmpDir, "dev-controller", "src", "App.tsx"),
+      "utf-8",
+    );
+    expect(app).toContain("url: import.meta.env.VITE_DEV_WS_URL");
+    expect(app).toContain("onClick={clearRoomId}");
+    expect(app).toContain("isLocalhost()");
+    expect(app).toContain("VITE_DEV_WS_URL");
+
+    const env = fs.readFileSync(
+      path.join(tmpDir, "dev-controller", "src", "vite-env.d.ts"),
+      "utf-8",
+    );
+    expect(env).toContain("VITE_DEV_WS_URL?: string");
+  });
 });

@@ -60,6 +60,9 @@ bunx couch-kit simulate --url ws://192.168.1.99:8082/ws --count 8
 
 # Action interval (ms)
 bunx couch-kit simulate --interval 250
+
+# Custom action type and JSON payload for load testing a real game
+bunx couch-kit simulate --action BUZZ --payload '{"points":1}'
 ```
 
 ### `replay`
@@ -77,12 +80,7 @@ bunx couch-kit replay ./session.json ./shared/reducer.ts --snapshots
 bunx couch-kit replay ./session.json ./shared/reducer.ts --json
 ```
 
-The reducer module must export a `default` or a named `reducer` function. If your shared file exports `gameReducer`, add a re-export:
-
-```ts
-// shared/reducer.ts (or any entry point for replay)
-export { gameReducer as default } from "./types";
-```
+The reducer module must export the reducer as its `default` export, or as a named `reducer` or `gameReducer` export (so files scaffolded by `couch-kit init` work directly).
 
 The CLI runs on Node, whose ESM loader requires file extensions in imports (`"./types.ts"`, not `"./types"`). A TypeScript reducer written for a bundler usually omits them, so run `replay` under Bun instead, which resolves them:
 

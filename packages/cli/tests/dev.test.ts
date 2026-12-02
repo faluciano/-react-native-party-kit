@@ -75,6 +75,9 @@ function projectWithVite(entry: string, exportsField: unknown): string {
        const port = globalThis.__couchKitBoundPort ?? config.server.port;
        return {
          listen: async () => {},
+         close: async () => {
+           globalThis.__couchKitViteClosed = true;
+         },
          httpServer: { address: () => ({ port }) },
        };
      }`,
@@ -165,5 +168,157 @@ describe("dev command with a project vite", () => {
       delete globals.__couchKitBoundPort;
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("surfaces real import errors when project vite is installed but fails to load", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "couch-kit-dev-err-"));
+    const viteDir = path.join(root, "node_modules", "vite");
+    fs.mkdirSync(viteDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(viteDir, "package.json"),
+      JSON.stringify({ name: "vite", type: "module", exports: "./index.js" }),
+    );
+    fs.writeFileSync(
+      path.join(viteDir, "index.js"),
+      `throw new Error("boom during vite load");`,
+    );
+
+    const errors: string[] = [];
+    const errSpy = spyOn(console, "error").mockImplementation((...args) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const exitSpy = spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      throw new ExitError(code);
+    }) as never);
+    restore.push(
+      () => errSpy.mockRestore(),
+      () => exitSpy.mockRestore(),
+    );
+
+    try {
+      process.chdir(root);
+      const { dev } = await import("../src/commands/dev");
+      let thrown: unknown;
+      try {
+        await dev.parseAsync(["--port", "5182"], { from: "user" });
+      } catch (e) {
+        thrown = e;
+      }
+
+      expect(thrown).toBeInstanceOf(ExitError);
+      expect((thrown as ExitError).code).toBe(1);
+      const output = errors.join("\n");
+      expect(output).toContain("boom during vite load");
+      expect(output).not.toContain("Vite is not installed");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("closes the Vite server cleanly on SIGINT/SIGTERM", async () => {
+    const root = projectWithVite("index.js", { ".": "./index.js" });
+    const globals = globalThis as Record<string, any>;
+    delete globals.__couchKitViteClosed;
+
+    const handlers = new Map<string, () => Promise<void>>();
+    const onceSpy = spyOn(process, "once").mockImplementation(((
+      event: string,
+      handler: () => Promise<void>,
+    ) => {
+      handlers.set(event, handler);
+      return process;
+    }) as typeof process.once);
+    const exitSpy = spyOn(process, "exit").mockImplementation(
+      (() => undefined) as typeof process.exit,
+    );
+    restore.push(
+      () => onceSpy.mockRestore(),
+      () => exitSpy.mockRestore(),
+    );
+
+    try {
+      process.chdir(root);
+      const { dev } = await import("../src/commands/dev");
+      await dev.parseAsync(["--port", "5183"], { from: "user" });
+
+      expect(handlers.has("SIGINT")).toBe(true);
+      expect(handlers.has("SIGTERM")).toBe(true);
+
+      await handlers.get("SIGINT")?.();
+      expect(globals.__couchKitViteClosed).toBe(true);
+      expect(exitSpy).toHaveBeenCalledWith(0);
+    } finally {
+      delete globals.__couchKitViteClosed;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("importEntry", () => {
+  test("supports shorthand exports and node condition", async () => {
+    const { importEntry } = await import("../src/commands/dev");
+
+    expect(
+      importEntry({
+        exports: { import: "./dist/esm.js", default: "./dist/cjs.js" },
+      }),
+    ).toBe("./dist/esm.js");
+    expect(
+      importEntry({
+        exports: { node: "./dist/node.js", default: "./dist/browser.js" },
+      }),
+    ).toBe("./dist/node.js");
+    expect(
+      importEntry({
+        exports: { ".": { node: { default: "./dist/node-entry.js" } } },
+      }),
+    ).toBe("./dist/node-entry.js");
+  });
+});
+
+describe("getLanIp", () => {
+  const iface = (address: string, internal = false, family = "IPv4") => ({
+    address,
+    netmask: "255.255.255.0",
+    family: family as "IPv4",
+    mac: "00:00:00:00:00:00",
+    internal,
+    cidr: `${address}/24`,
+  });
+
+  test("skips link-local 169.254.x.x and prefers RFC1918 private LAN addresses", async () => {
+    const { getLanIp } = await import("../src/commands/dev");
+
+    expect(
+      getLanIp({
+        lo0: [iface("127.0.0.1", true)],
+        awdl0: [iface("169.254.12.34")],
+        utun0: [iface("100.64.0.5")],
+        en1: [iface("172.20.0.1")],
+        en0: [iface("192.168.1.42")],
+      }),
+    ).toBe("192.168.1.42");
+
+    expect(
+      getLanIp({
+        lo0: [iface("127.0.0.1", true)],
+        awdl0: [iface("169.254.99.1")],
+      }),
+    ).toBeNull();
+
+    expect(
+      getLanIp({
+        utun0: [iface("100.64.0.5")],
+        en0: [iface("10.0.0.8")],
+      }),
+    ).toBe("10.0.0.8");
+
+    expect(
+      getLanIp({
+        utun0: [iface("100.64.0.5")],
+      }),
+    ).toBe("100.64.0.5");
   });
 });
