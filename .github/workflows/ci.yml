@@ -96,6 +96,8 @@ jobs:
           restore-keys: bun-
       - run: bun install --frozen-lockfile
       - run: bun run build
+      # The README quickstart, compiled against the declarations just built.
+      - run: bun run check:readme
 
   typecheck-matrix:
     runs-on: ubuntu-latest

@@ -42,20 +42,37 @@ const display = new RelayDisplayHost({
 display.subscribe(() => render(display.getState()));
 ```
 
-Phones connect to that room with the client's relay transport:
+Phones join that room by its code. Have the controller pick its transport with
+`createAutoTransport`, which reads `?room=` from the join link:
 
-```ts
-import { createRelayTransport } from "@couch-kit/client";
+```tsx
+import { useMemo } from "react";
+import {
+  createAutoTransport,
+  useGameClient,
+  useRelayRoom,
+} from "@couch-kit/client";
 
-useGameClient({
-  reducer: gameReducer,
-  initialState,
-  createTransport: createRelayTransport({
-    url: "wss://your-relay.example.com",
-    roomId: code, // e.g. read from the join URL's ?room=
-  }),
-});
+function Controller() {
+  const { roomId } = useRelayRoom();
+  const transport = useMemo(
+    () =>
+      createAutoTransport({ relayUrl: "wss://your-relay.example.com", roomId }),
+    [roomId],
+  );
+  const client = useGameClient({
+    reducer: gameReducer,
+    initialState,
+    createTransport: transport.createTransport,
+    connectionKey: transport.connectionKey,
+  });
+  // ...
+}
 ```
+
+Handle `transport.kind === "none"` (no room code yet) before mounting the
+client; see the `@couch-kit/client` README. If the same game also ships as an
+Android TV app, this is the controller to bundle into it: a controller that only knows the relay cannot join the TV that serves it, so a relay-only controller must never be the one bundled into the TV app.
 
 ## API
 

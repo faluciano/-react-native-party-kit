@@ -61,6 +61,7 @@ describe("init command", () => {
       ".gitignore",
       "src/main.tsx",
       "src/App.tsx",
+      "src/vite-env.d.ts",
       "src/index.css",
       "src/reducer.ts",
     ];
@@ -171,6 +172,29 @@ describe("init command", () => {
     expect(reducer).toContain('case "SCORE"');
     expect(reducer).toContain("export const gameReducer");
     expect(reducer).toContain("export const initialState");
+  });
+
+  test("the controller picks its transport automatically, so one build joins the TV and the relay", async () => {
+    const { initCommand } = await import("../src/commands/init");
+    await initCommand.parseAsync(["my-controller"], { from: "user" });
+
+    const app = fs.readFileSync(
+      path.join(tmpDir, "my-controller", "src", "App.tsx"),
+      "utf-8",
+    );
+    expect(app).toContain("createAutoTransport");
+    expect(app).toContain("import.meta.env.VITE_RELAY_URL");
+    expect(app).toContain("NO_RELAY_URL");
+    expect(app).toContain("disconnectReason");
+    // A relay-only controller bundled into the TV app cannot join the TV.
+    expect(app).not.toMatch(/createTransport:\s*createRelayTransport/);
+
+    const env = fs.readFileSync(
+      path.join(tmpDir, "my-controller", "src", "vite-env.d.ts"),
+      "utf-8",
+    );
+    expect(env).toContain("vite/client");
+    expect(env).toContain("VITE_RELAY_URL");
   });
 
   test("defaults the project name to web-controller", async () => {

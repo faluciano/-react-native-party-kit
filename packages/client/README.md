@@ -4,7 +4,8 @@ The client-side React hooks for the web controller.
 
 ## Features
 
-- **Default connection:** By default, connects to `ws(s)://{window.location.hostname}:8082/ws`.
+- **Default connection:** By default, connects to `ws(s)://{window.location.hostname}:{page port + 2}/ws`, which is `:8082` when the TV serves the page on its default port `8080`.
+- **One build for LAN and relay:** `createAutoTransport()` picks the TV's LAN socket or the relay, so the same controller works bundled into the TV app and hosted on the web.
 - **Time synchronization:** `useServerTime()` helps estimate server time using periodic ping/pong.
 - **Asset preloading:** `usePreload()` is a small helper for preloading images and fetching other URLs.
 - **Optimistic UI:** State updates apply locally immediately while being sent to the server.
@@ -25,9 +26,9 @@ Connects the controller to the TV host WebSocket, applies state updates, and pro
 
 Config:
 
-- `reducer`: `(state, action) => state` (your shared reducer)
+- `reducer?`: `(state, action) => state` (your shared reducer). Optional: it powers optimistic updates. Leave it out when the host sends each player their own view (the runtime's `project` option), because a reducer written for the whole state cannot run over a partial view; the controller then renders what the host sends.
 - `initialState`: initial state used until the host hydrates
-- `url?`: explicit WebSocket URL. If omitted, the hook uses `ws(s)://{window.location.hostname}:8082/ws`.
+- `url?`: explicit WebSocket URL. If omitted, the hook uses `ws(s)://{window.location.hostname}:{page port + 2}/ws`.
 - `wsPort?`: WebSocket port override (default: auto-detected from page URL using HTTP port + 2)
 - `name?`: player display name (default: `"Player"`)
 - `avatar?`: player avatar emoji (default: `"\u{1F600}"`)
@@ -36,7 +37,7 @@ Config:
 - `maxDelay?`: maximum delay in ms cap for reconnection backoff (default: `10000`)
 - `optimisticTimeoutMs?`: how long an optimistic update may stand without the host confirming it (default: `2000`; `0` disables). See [Optimistic updates](#optimistic-updates).
 - `timeSync?`: exchange PING/PONG with the host to power `getServerTime()` and `rtt` (default: `true`). Turn it off if you use neither — on a relay every ping is a billed message.
-- `createTransport?`: custom transport factory, e.g. `createRelayTransport({ url, roomId })` for cross-network play
+- `createTransport?`: custom transport factory. Use the one `createAutoTransport()` returns (below); `createRelayTransport({ url, roomId })` alone is for a controller that is only ever hosted on the web
 - `connectionKey?`: identifies what `createTransport` connects to. Changing it opens a fresh connection with the retry budget reset. With a relay, pass the room code, so a phone that typed a wrong code connects as soon as the right one is entered. To retry the _same_ code, call `reconnect()`.
 - `reconnectOnResume?`: reconnect at once when the page becomes visible again, is restored from the back/forward cache, or the browser comes back online (default: `true`). A phone that slept through its retries otherwise stays disconnected. Final closes and `disconnect()` are not undone. A connection that still _looks_ open on resume is pinged, and dropped and retried if nothing comes back within `livenessTimeoutMs` — mobile browsers often report a socket killed during sleep as open for minutes.
 - `livenessTimeoutMs?`: how long the resume ping above may go unanswered (default: `5000`; `0` disables)
@@ -72,9 +73,17 @@ const transport = useMemo(
     createAutoTransport({ relayUrl: import.meta.env.VITE_RELAY_URL, roomId }),
   [roomId],
 );
-if (transport.kind === "none") return <JoinScreen onJoin={setRoomId} />;
+if (transport.kind === "none") {
+  // NEEDS_ROOM_CODE: ask for one. NO_RELAY_URL: the build has no relay
+  // configured, so a join screen would loop forever; say so instead.
+  return transport.reason === "NEEDS_ROOM_CODE" ? (
+    <JoinScreen onJoin={setRoomId} />
+  ) : (
+    <p>This controller was built without a relay URL.</p>
+  );
+}
 
-// In the controller component:
+// In the controller component (prop type: ConnectableAutoTransport):
 useGameClient({
   reducer,
   initialState,
@@ -90,7 +99,20 @@ It picks the transport like this:
 - Otherwise, a page served over `http:` from a local-network address (the TV host's static server) selects the LAN socket at HTTP port + 2. An explicit `url` does the same.
 - Otherwise it returns `kind: "none"`, with reason `NEEDS_ROOM_CODE` or `NO_RELAY_URL`.
 
+**A controller that only knows the relay cannot join the TV that serves it, so a relay-only controller must never be the one bundled into the TV app.** That mistake shipped in three games: the phone scans the TV's QR code and lands on a screen asking for a room code the TV does not have. Bundle the auto-transport controller instead.
+
+`import.meta.env` needs Vite's types: `couch-kit init` writes a `src/vite-env.d.ts` for it.
+
 Take `relayUrl` from build config, not from the page URL. A relay named in a link is one anyone can name, and the phone would send its session to it.
+
+### Relay helpers
+
+- `useRelayRoom()`: `{ roomId, setRoomId, clearRoomId }`. The room code from `?room=` in the page URL; `setRoomId(code)` joins a typed code and writes it to the URL, `clearRoomId()` leaves the room (back to the join screen).
+- `describeRelayError(disconnectReason)`: a sentence for the player when the relay ended the session for good (wrong or expired code, full room, host left), or `null` for an ordinary drop that is being retried.
+- `RelayErrorCodes`: the relay's codes, as `disconnectReason` reports them (`ROOM_NOT_FOUND`, `ROOM_FULL`, `HOST_LEFT`, `RATE_LIMITED`, …).
+- `ClientActionErrorCodes`: the codes `sendActionWithResult` adds when the host never answered: `NOT_CONNECTED`, `DISCONNECTED`, `NO_RESULT`.
+- `ConnectableAutoTransport`: the type of a `createAutoTransport()` result once `kind: "none"` is ruled out; use it for a prop that receives the transport.
+- A missing relay `url` throws `relay url is required …` when the transport is created, rather than failing later on `undefined`.
 
 ### Optimistic updates
 

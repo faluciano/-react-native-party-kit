@@ -80,10 +80,12 @@ export class RelayClientTransport implements ClientTransport {
   onerror?: (error?: unknown) => void;
 
   constructor(options: RelayTransportOptions) {
+    // Before anything else, so a missing url reads as that.
+    const socketUrl = relayRoomUrl(options.url, options.roomId);
     this.roomId = options.roomId;
     this.onRelayError = options.onRelayError;
     this.sessionScope = `relay:${options.url}#${options.roomId.toUpperCase()}`;
-    this.ws = new WebSocket(relayRoomUrl(options.url, options.roomId));
+    this.ws = new WebSocket(socketUrl);
 
     this.ws.onopen = () => {
       // The relay socket is up; ask to join the room. The transport is not yet

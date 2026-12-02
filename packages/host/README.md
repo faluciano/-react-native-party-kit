@@ -61,13 +61,21 @@ Config:
 - `stateThrottleMs?`: minimum interval (ms) between state broadcasts (default `33` ≈ 30fps)
 - `disconnectTimeout?`: time (ms) before a disconnected player is permanently removed (default `300000` = 5 minutes)
 - `debug?`: enable verbose logs
+- `project?`: `(state, playerId) => view`. Sends each player only their own view, so hidden hands never reach other phones. Use it for any game with hidden information; the controller then omits its `reducer`. See the `@couch-kit/runtime` README.
+- `authorizeAction?`: `(action, playerId, state) => action | { reject }`. The game's rule for which player actions the host accepts. Fails closed.
+- `maxMessageBytes?`: largest message a phone may send, checked before parsing (default 256 KiB)
+- `onPlayerJoined?`, `onPlayerLeft?`, `onPlayerAssetsLoaded?`, `onError?`: callbacks, described under [System Actions](#system-actions) below
 
-### `useGameHost()`
+### `useGameHost<GameState, GameAction>()`
+
+The hook cannot infer your game's types, so name them: `useGameHost<GameState, GameAction>()`. Without them `state` is the base `IGameState` and your own fields do not typecheck.
 
 Returns:
 
 - `state`: canonical host state
 - `dispatch(action)`: dispatches an action into your reducer
+- `getState()`: the current state, for code that runs outside render
+- `subscribeActions(listener)`: every action the host reduces, from any source (players, the host's own `dispatch`, joins and leaves). `useActionRecorder({ source })` uses it
 - `serverUrl`: HTTP URL phones should open (or `devServerUrl` in dev mode)
 - `serverError`: controller (static file) server error, if it failed to start
 - `wsError`: game WebSocket server error, if it failed to start (e.g. the port is taken). Phones can load the controller but cannot connect while this is set, so show it instead of the join QR code. `null` while starting or listening.
@@ -157,7 +165,15 @@ import QRCode from "react-native-qrcode-svg";
 import { View, Text, Button } from "react-native";
 
 function GameScreen() {
-  const { state, dispatch, serverUrl } = useGameHost();
+  const { state, dispatch, serverUrl, serverError, wsError } = useGameHost<
+    GameState,
+    GameAction
+  >();
+
+  // The controller page (serverError) or the game server (wsError) could not
+  // start: a join QR code would lead nowhere, so show the problem instead.
+  const hostError = serverError ?? wsError;
+  if (hostError) return <Text>Cannot host: {hostError.message}</Text>;
 
   return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
@@ -203,7 +219,7 @@ To iterate on your web controller without rebuilding the Android app constantly:
 
 The TV will now tell phones to load the controller from your laptop.
 
-Important: when the controller is served from the laptop, the client-side hook cannot infer the TV WebSocket host from `window.location.hostname`. In dev mode, pass `url: "ws://TV_IP:8082"` to `useGameClient()`.
+Important: when the controller is served from the laptop, the client-side hook cannot infer the TV WebSocket host from `window.location.hostname`. In dev mode, pass `url: "ws://TV_IP:8082/ws"` to `useGameClient()` (the path `/ws` is required).
 
 ## Bundling / Assets
 
@@ -219,23 +235,15 @@ Records game actions with timestamps for session replay and debugging. Useful fo
 
 ```tsx
 import { useActionRecorder, useGameHost } from "@couch-kit/host";
-import type { GameAction } from "./shared/gameLogic";
+import type { GameAction, GameState } from "./shared/gameLogic";
 
 function GameScreen() {
-  const { state, dispatch } = useGameHost();
-  const {
-    isRecording,
-    recordedCount,
-    startRecording,
-    stopRecording,
-    recordAction,
-  } = useActionRecorder();
-
-  // Recording is not automatic: call recordAction for each action you dispatch.
-  const dispatchAndRecord = (action: GameAction) => {
-    dispatch(action);
-    recordAction(action);
-  };
+  const host = useGameHost<GameState, GameAction>();
+  const { state, dispatch } = host;
+  // With `source`, every action the host reduces is recorded by itself:
+  // players' actions and joins/leaves as well as the host's own dispatches.
+  const { isRecording, recordedCount, startRecording, stopRecording } =
+    useActionRecorder<GameState, GameAction>({ source: host });
 
   const handleStartRecording = () => startRecording(state);
   const handleStop = () => {
@@ -251,10 +259,7 @@ function GameScreen() {
         title={isRecording ? "Stop" : "Record"}
         onPress={isRecording ? handleStop : handleStartRecording}
       />
-      <Button
-        title="Reset"
-        onPress={() => dispatchAndRecord({ type: "RESET" })}
-      />
+      <Button title="Reset" onPress={() => dispatch({ type: "RESET" })} />
     </View>
   );
 }
@@ -266,7 +271,7 @@ Returns:
 - `recordedCount`: number of actions captured so far
 - `startRecording(currentState, metadata?)`: begin recording from the given state
 - `stopRecording()`: end recording and return the `ActionRecording` object (or `null`)
-- `recordAction(action)`: capture a single action with a timestamp. Nothing is recorded automatically — call it alongside `dispatch`. Resulting states are not stored; replay recomputes them from `initialState` and the reducer. No-op when no recording is active.
+- `recordAction(action)`: capture a single action with a timestamp. Only needed without `source`: then nothing is recorded automatically, and a recording made this way holds only the host's own dispatches, so a replay lacks the players' actions. Prefer `useActionRecorder({ source: useGameHost() })`. Resulting states are not stored; replay recomputes them from `initialState` and the reducer. No-op when no recording is active.
 - `exportRecording()`: the current recording as a JSON string (or `null`)
 - `discardRecording()`: drop the current recording and reset the count
 

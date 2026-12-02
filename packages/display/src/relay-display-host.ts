@@ -164,6 +164,9 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
       resume,
       ...runtimeConfig
     } = options;
+    // Throws for a missing url now, with a message that names it, rather than
+    // from inside connect().
+    relayRoomUrl(url, roomId);
     this.url = url;
     this.assignedRoomId = roomId ?? null;
     this.onRoomCode = onRoomCode;

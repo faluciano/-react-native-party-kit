@@ -230,6 +230,13 @@ export type RelayMessage = RelayClientMessage | RelayServerMessage;
  * @param roomId - Room code to address, or omitted to have one minted.
  */
 export function relayRoomUrl(url: string, roomId?: string): string {
+  if (typeof url !== "string" || url.trim() === "") {
+    // The usual cause is a build-time variable that was never set, which
+    // would otherwise surface as "undefined is not an object".
+    throw new Error(
+      "relay url is required (is VITE_RELAY_URL, or your build's equivalent, set at build time?)",
+    );
+  }
   const trimmed = url.replace(/\/+$/, "");
   const [base, query] = trimmed.split("?", 2);
   const path =

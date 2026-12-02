@@ -34,7 +34,8 @@ export interface CreateGameReducerOptions<
  * - `__PLAYER_REMOVED__` -- Permanently removes a timed-out disconnected player from `state.players`.
  *
  * The wrapped reducer accepts both `A` (user actions) and `InternalAction<S>`.
- * User reducers only need to handle their own action types.
+ * User reducers only need to handle their own action types, and must return
+ * the state for any action they do not handle: returning `undefined` throws.
  *
  * When `options.middleware` is provided, the middleware stack wraps around the
  * entire reducer (including internal-action handling). Middleware can observe
@@ -121,8 +122,20 @@ export function createGameReducer<S extends IGameState, A extends IAction>(
         };
       }
 
-      default:
-        return reducer(state, action as A);
+      default: {
+        const next = reducer(state, action as A);
+        // A reducer with no `default: return state` returns undefined for
+        // every action it does not know. Say so here, where the cause is,
+        // instead of letting `state.players` fail somewhere else later. The
+        // runtime catches this, keeps the previous state and reports it.
+        if (next === undefined) {
+          throw new Error(
+            `Reducer returned undefined for action "${action.type}". ` +
+              "A reducer must return the state; add `default: return state` for actions it does not handle.",
+          );
+        }
+        return next;
+      }
     }
   };
 

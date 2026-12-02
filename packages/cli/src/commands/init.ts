@@ -167,31 +167,133 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 `,
       );
 
+      // Vite's types, so `import.meta.env` typechecks.
+      fs.writeFileSync(
+        path.join(targetDir, "src/vite-env.d.ts"),
+        `/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  /** WebSocket URL of your relay, for joining by room code away from the TV. */
+  readonly VITE_RELAY_URL?: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+`,
+      );
+
       // Create App.tsx
       fs.writeFileSync(
         path.join(targetDir, "src/App.tsx"),
-        `
-import { useGameClient } from '@couch-kit/client';
+        `import { useMemo, useState, type ReactNode } from 'react';
+import {
+  createAutoTransport,
+  describeRelayError,
+  useGameClient,
+  useRelayRoom,
+  type ConnectableAutoTransport,
+} from '@couch-kit/client';
 import { gameReducer, initialState } from './reducer';
 
+// One build for both ways of playing:
+//  - served by the TV app on the local network: connects straight to the TV
+//  - hosted on the web and opened with ?room=CODE: connects through your relay
+// Do not swap this for createRelayTransport alone: a relay-only controller
+// bundled into the TV app cannot join the TV that serves it.
 function App() {
-  const { status, playerId, sendAction } = useGameClient({
+  const { roomId, setRoomId, clearRoomId } = useRelayRoom();
+  const transport = useMemo(
+    () => createAutoTransport({ relayUrl: import.meta.env.VITE_RELAY_URL, roomId }),
+    [roomId],
+  );
+
+  if (transport.kind === 'none') {
+    if (transport.reason === 'NO_RELAY_URL') {
+      return (
+        <Page>
+          <p>This controller was built without a relay URL, so it cannot join by room code.</p>
+          <p>Set VITE_RELAY_URL when building, or open the page from the TV's QR code.</p>
+        </Page>
+      );
+    }
+    return <JoinScreen onJoin={setRoomId} />;
+  }
+
+  return <Controller key={transport.connectionKey} transport={transport} onLeave={clearRoomId} />;
+}
+
+function Controller({ transport, onLeave }: { transport: ConnectableAutoTransport; onLeave: () => void }) {
+  const { status, playerId, state, sendAction, disconnectReason } = useGameClient({
     initialState,
     reducer: gameReducer,
+    createTransport: transport.createTransport,
+    connectionKey: transport.connectionKey,
   });
 
+  // Set when the relay refused the room for good (wrong or expired code, full room).
+  const joinError = describeRelayError(disconnectReason);
+  if (joinError) {
+    return (
+      <Page>
+        <p>{joinError}</p>
+        <button onClick={onLeave} style={buttonStyle}>Enter another code</button>
+      </Page>
+    );
+  }
+
+  return (
+    <Page>
+      <p>
+        {transport.kind === 'relay' ? \`Room \${transport.roomId}\` : 'Local'} · {status}
+      </p>
+      <p>Score: {state.score}</p>
+      <button
+        disabled={status !== 'connected' || !playerId}
+        onClick={() => sendAction({ type: 'SCORE' })}
+        style={buttonStyle}
+      >
+        BUZZ!
+      </button>
+    </Page>
+  );
+}
+
+function JoinScreen({ onJoin }: { onJoin: (code: string) => void }) {
+  const [code, setCode] = useState('');
+  return (
+    <Page>
+      <p>Scan the QR code on the screen, or enter its room code:</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (code.trim()) onJoin(code);
+        }}
+      >
+        <input
+          aria-label="Room code"
+          value={code}
+          onChange={(event) => setCode(event.target.value.toUpperCase())}
+          style={{ fontSize: 24, padding: 12, width: '100%', boxSizing: 'border-box' }}
+        />
+        <button type="submit" disabled={!code.trim()} style={buttonStyle}>
+          Join
+        </button>
+      </form>
+    </Page>
+  );
+}
+
+function Page({ children }: { children: ReactNode }) {
   return (
     <div style={{ padding: 20, fontFamily: 'system-ui' }}>
-        <h1>Controller</h1>
-        <p>Status: {status}</p>
-        <p>ID: {playerId || 'Connecting...'}</p>
-        <button onClick={() => sendAction({ type: 'SCORE' })} 
-                style={{ fontSize: 24, padding: '20px 40px', width: '100%' }}>
-            BUZZ!
-        </button>
+      <h1>Controller</h1>
+      {children}
     </div>
-  )
+  );
 }
+
+const buttonStyle = { fontSize: 24, padding: '20px 40px', width: '100%', marginTop: 12 };
 
 export default App
 `,

@@ -14,7 +14,7 @@ export interface AutoTransportOptions {
    * URL: a relay named in a link is a relay anyone can name, and the phone
    * would send its session to it.
    */
-  relayUrl?: string | null;
+  relayUrl?: string | null | undefined;
   /**
    * Room code to join. `undefined` reads `?room=` from the page URL; `null`
    * means no room. Any room code selects the relay, so a hosted controller
@@ -22,9 +22,9 @@ export interface AutoTransportOptions {
    */
   roomId?: string | null;
   /** Explicit LAN WebSocket URL; selects the LAN transport when no room is set. */
-  url?: string;
+  url?: string | undefined;
   /** LAN WebSocket port override (default: the page's HTTP port + 2). */
-  wsPort?: number;
+  wsPort?: number | undefined;
   /** Page location to decide from. Defaults to `window.location`. */
   location?: (LocationLike & { search?: string }) | null;
 }
@@ -64,6 +64,12 @@ export type AutoTransport =
       createTransport: undefined;
       connectionKey: null;
     };
+
+/**
+ * An {@link AutoTransport} that can connect: the `relay` and `lan` cases. The
+ * type of a prop that receives the transport once `kind: "none"` is handled.
+ */
+export type ConnectableAutoTransport = Exclude<AutoTransport, { kind: "none" }>;
 
 /**
  * Whether a hostname is on the local network: a private IPv4 address
@@ -118,10 +124,15 @@ function roomFromSearch(search: string | undefined): string | null {
  *   () => createAutoTransport({ relayUrl: import.meta.env.VITE_RELAY_URL, roomId }),
  *   [roomId],
  * );
- * if (transport.kind === "none") return <JoinScreen onJoin={setRoomId} />;
+ * if (transport.kind === "none") {
+ *   // "NEEDS_ROOM_CODE": ask for one. "NO_RELAY_URL": a build problem, say so.
+ *   return transport.reason === "NEEDS_ROOM_CODE"
+ *     ? <JoinScreen onJoin={setRoomId} />
+ *     : <p>This controller was built without a relay URL.</p>;
+ * }
  * return <Controller transport={transport} />;
  *
- * // In Controller:
+ * // In Controller ({ transport }: { transport: ConnectableAutoTransport }):
  * useGameClient({
  *   reducer,
  *   initialState,

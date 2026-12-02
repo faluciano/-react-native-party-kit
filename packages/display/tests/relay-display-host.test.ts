@@ -116,6 +116,17 @@ function makeHost(onError?: (e: Error) => void) {
 }
 
 describe("RelayDisplayHost", () => {
+  test("a missing relay url is refused with a message that names it", () => {
+    expect(
+      () =>
+        new RelayDisplayHost({
+          url: undefined as unknown as string,
+          reducer,
+          initialState,
+        }),
+    ).toThrow("relay url is required");
+  });
+
   test("creates the room when the socket opens", () => {
     const { ws } = makeHost();
     ws.open();

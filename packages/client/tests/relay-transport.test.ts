@@ -272,6 +272,19 @@ describe("RelayClientTransport", () => {
   });
 });
 
+describe("a missing relay url", () => {
+  test("relayRoomUrl and the transport say the url is missing", () => {
+    const missing = undefined as unknown as string;
+    expect(() => relayRoomUrl(missing, "ABCD")).toThrow(
+      "relay url is required",
+    );
+    expect(() => relayRoomUrl("  ", "ABCD")).toThrow("relay url is required");
+    expect(() =>
+      createRelayTransport({ url: missing, roomId: "ABCD" })(),
+    ).toThrow("relay url is required");
+  });
+});
+
 describe("relayRoomUrl", () => {
   test("appends the room path", () => {
     expect(relayRoomUrl("wss://relay.example.com", "ABCD")).toBe(

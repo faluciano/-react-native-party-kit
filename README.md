@@ -130,16 +130,20 @@ sequenceDiagram
 
 Both run the **same reducer**; only who hosts the runtime and how phones reach it differ.
 
-| | LAN (default) | Relay (cross-network) |
-| --- | --- | --- |
-| Display | Android TV app (`@couch-kit/host`) | Any browser (`@couch-kit/display`) |
-| Runtime owner | the TV | the browser display |
-| Phones reach it via | direct WebSocket on the LAN | room code through a relay |
-| Same Wi-Fi required | yes | no |
-| Extra infrastructure | none | one relay deployment, shared by every game |
+|                      | LAN (default)                      | Relay (cross-network)                      |
+| -------------------- | ---------------------------------- | ------------------------------------------ |
+| Display              | Android TV app (`@couch-kit/host`) | Any browser (`@couch-kit/display`)         |
+| Runtime owner        | the TV                             | the browser display                        |
+| Phones reach it via  | direct WebSocket on the LAN        | room code through a relay                  |
+| Same Wi-Fi required  | yes                                | no                                         |
+| Extra infrastructure | none                               | one relay deployment, shared by every game |
 
-Relay mode is opt-in: pass `createRelayTransport({ url, roomId })` to `useGameClient`
-and run the display with `RelayDisplayHost`. The relay `url` is **required config
+Relay mode is opt-in: run the display with `RelayDisplayHost`, and have the
+controller pick its transport with `createAutoTransport({ relayUrl, roomId })`,
+which uses the relay when there is a room code and the TV's LAN socket when the
+page was served by the TV. That keeps one controller build working in both
+modes. A controller that only knows the relay cannot join the TV that serves it, so a relay-only controller must never be the one bundled into the TV app. (`createRelayTransport` on its own is for a controller
+that is only ever hosted on the web.) The relay `url` is **required config
 with no default** — the SDK never routes your players through someone else's
 server. Two implementations ship in `services/`: a Cloudflare Worker
 (`relay-worker`, one Durable Object per room) and a single-process Bun server
@@ -169,7 +173,7 @@ How a code gets reserved differs by relay, and only inside the relay:
 
 - **Bun** holds every room in one table and checks candidates against it.
 - **Workers** has no such table by design. The router offers a candidate to the
-  Durable Object that *would* own it; being single-threaded, that object can
+  Durable Object that _would_ own it; being single-threaded, that object can
   answer "already hosting" atomically, and the router retries on a collision.
   Reservation rides along with the WebSocket upgrade, so there is no extra round
   trip, and a code frees itself when its object empties.
@@ -222,8 +226,10 @@ bun add @couch-kit/client @couch-kit/core
 
 Define your game state and actions in a shared file (e.g., `shared/types.ts`). This ensures both your TV Host and Web Controller agree on the rules.
 
+<!-- typecheck file=shared/types.ts -->
+
 ```typescript
-import { IGameState, IAction } from "@couch-kit/core";
+import type { IGameState } from "@couch-kit/core";
 
 export interface GameState extends IGameState {
   score: number;
@@ -232,7 +238,7 @@ export interface GameState extends IGameState {
 // Only define your own game actions.
 // System actions (HYDRATE, PLAYER_JOINED, PLAYER_LEFT, PLAYER_RECONNECTED,
 // PLAYER_REMOVED) are handled automatically by createGameReducer.
-export type GameAction = { type: "BUZZ" } | { type: "RESET" };
+export type GameAction = { type: "SCORE" } | { type: "RESET" };
 
 export const initialState: GameState = {
   status: "lobby",
@@ -247,11 +253,12 @@ export const gameReducer = (
   action: GameAction,
 ): GameState => {
   switch (action.type) {
-    case "BUZZ":
+    case "SCORE":
       return { ...state, score: state.score + 1 };
     case "RESET":
       return { ...state, score: 0 };
     default:
+      // Always return the state for actions you do not handle.
       return state;
   }
 };
@@ -263,7 +270,12 @@ In your React Native TV app (using `react-native-tvos` or Expo with TV config):
 
 ```tsx
 import { GameHostProvider, useGameHost } from "@couch-kit/host";
-import { gameReducer, initialState } from "./shared/types";
+import {
+  gameReducer,
+  initialState,
+  type GameAction,
+  type GameState,
+} from "./shared/types";
 import { Text, View } from "react-native";
 
 export default function App() {
@@ -279,11 +291,18 @@ export default function App() {
 
 ```tsx
 function GameScreen() {
-  const { state, serverUrl, serverError } = useGameHost();
+  // The hook cannot infer your types: name them.
+  const { state, serverUrl, serverError, wsError } = useGameHost<
+    GameState,
+    GameAction
+  >();
 
   return (
     <View>
+      {/* serverError: the controller page could not be served.
+          wsError: the game server could not start, so phones cannot join. */}
       {serverError && <Text>Server error: {String(serverError.message)}</Text>}
+      {wsError && <Text>Game server error: {String(wsError.message)}</Text>}
       <Text>Open on phone: {serverUrl}</Text>
       <Text>Score: {state.score}</Text>
     </View>
@@ -299,25 +318,58 @@ Scaffold a web controller for players to run on their phones:
 bunx couch-kit init web-controller
 ```
 
-In `web-controller/src/App.tsx`:
+The scaffold comes with a sample reducer in `web-controller/src/reducer.ts`.
+Point it at your shared logic by replacing its contents with:
+
+<!-- typecheck file=web-controller/src/reducer.ts -->
+
+```ts
+export * from "../../shared/types";
+```
+
+`web-controller/src/App.tsx` already works with it. The part that matters:
+
+<!-- typecheck file=web-controller/src/App.tsx -->
 
 ```tsx
-import { useGameClient } from "@couch-kit/client";
-import { gameReducer, initialState } from "../../shared/types";
+import { useMemo } from "react";
+import {
+  createAutoTransport,
+  useGameClient,
+  useRelayRoom,
+  type ConnectableAutoTransport,
+} from "@couch-kit/client";
+import { gameReducer, initialState } from "./reducer";
 
-export default function Controller() {
+export default function App() {
+  const { roomId } = useRelayRoom();
+  // LAN when the TV served this page, the relay when there is a room code.
+  const transport = useMemo(
+    () =>
+      createAutoTransport({ relayUrl: import.meta.env.VITE_RELAY_URL, roomId }),
+    [roomId],
+  );
+  if (transport.kind === "none") return <p>Enter a room code…</p>; // the scaffold has a join screen
+  return <Controller transport={transport} />;
+}
+
+function Controller({ transport }: { transport: ConnectableAutoTransport }) {
   const { state, sendAction } = useGameClient({
     reducer: gameReducer,
     initialState,
+    createTransport: transport.createTransport,
+    connectionKey: transport.connectionKey,
   });
 
   return (
-    <button onClick={() => sendAction({ type: "BUZZ" })}>
+    <button onClick={() => sendAction({ type: "SCORE" })}>
       BUZZ! (Score: {state.score})
     </button>
   );
 }
 ```
+
+A controller that only knows the relay cannot join the TV that serves it, so a relay-only controller must never be the one bundled into the TV app.
 
 ## Contracts (Read This Once)
 
@@ -460,7 +512,7 @@ yalc add @couch-kit/core @couch-kit/runtime @couch-kit/client @couch-kit/host
 bun install
 ```
 
-> **Note:** We do not use the `--link` flag. Keeping the default `file:` protocol ensures files are copied *inside* your project root, which allows Metro Bundler to watch them correctly without extra configuration.
+> **Note:** We do not use the `--link` flag. Keeping the default `file:` protocol ensures files are copied _inside_ your project root, which allows Metro Bundler to watch them correctly without extra configuration.
 
 **Iterating:**
 
@@ -495,10 +547,10 @@ When you make changes to the library:
 
 Not published, but part of the repo:
 
-| Service | Purpose |
-| --- | --- |
-| **`services/relay-worker`** | The relay on Cloudflare Workers — one Durable Object per room. What Couch Kit runs. |
-| **`services/relay`** | The same relay as a single-process Bun server: reference implementation and self-host option. |
+| Service                     | Purpose                                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------- |
+| **`services/relay-worker`** | The relay on Cloudflare Workers — one Durable Object per room. What Couch Kit runs.           |
+| **`services/relay`**        | The same relay as a single-process Bun server: reference implementation and self-host option. |
 
 ## 🔄 Release Flow
 

@@ -157,4 +157,19 @@ describe("createGameReducer", () => {
     const result = reducer(initialState, { type: "DECREMENT" });
     expect(result.count).toBe(-1);
   });
+
+  test("a reducer that returns undefined throws, naming the action", () => {
+    // The classic mistake: a switch with no `default: return state`.
+    const forgetful = createGameReducer<TestState, { type: string }>(((
+      state: TestState,
+      action: { type: string },
+    ) => {
+      if (action.type === "KNOWN") return state;
+    }) as never);
+
+    expect(forgetful(initialState, { type: "KNOWN" })).toBe(initialState);
+    expect(() => forgetful(initialState, { type: "OTHER" })).toThrow(
+      'Reducer returned undefined for action "OTHER"',
+    );
+  });
 });

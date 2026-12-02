@@ -1,5 +1,18 @@
 # @couch-kit/display
 
+## 0.7.7
+
+### Patch Changes
+
+- [#256](https://github.com/faluciano/react-native-couch-kit/pull/256) [`415eda3`](https://github.com/faluciano/react-native-couch-kit/commit/415eda3195d1b536dd52b455a41514b00532d3dd) Thanks [@faluciano](https://github.com/faluciano)! - - New `ConnectableAutoTransport` type: a `createAutoTransport()` result once `kind: "none"` is ruled out, for a prop that receives the transport.
+  - `createAutoTransport` options and `useGameClient`'s `createTransport` accept `undefined` under `exactOptionalPropertyTypes`, so `relayUrl: import.meta.env.VITE_RELAY_URL` and `createTransport: transport.createTransport` typecheck in a strict project (such as the one `couch-kit init` scaffolds).
+  - A missing or empty relay `url` now throws `relay url is required (is VITE_RELAY_URL … set at build time?)` from `createRelayTransport`, `relayRoomUrl` and `new RelayDisplayHost`, instead of `undefined is not an object (evaluating 'url.replace')`.
+  - The READMEs now lead with `createAutoTransport` and warn that a relay-only controller bundled into the TV app cannot join the TV.
+- Updated dependencies [[`415eda3`](https://github.com/faluciano/react-native-couch-kit/commit/415eda3195d1b536dd52b455a41514b00532d3dd), [`415eda3`](https://github.com/faluciano/react-native-couch-kit/commit/415eda3195d1b536dd52b455a41514b00532d3dd)]:
+  - @couch-kit/client@0.22.0
+  - @couch-kit/core@0.11.2
+  - @couch-kit/runtime@0.11.1
+
 ## 0.7.6
 
 ### Patch Changes

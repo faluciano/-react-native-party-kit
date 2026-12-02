@@ -115,6 +115,13 @@ export const bundleCommand = new Command("bundle")
       const distDir = path.join(sourceDir, "dist");
       const targetDir = path.resolve(process.cwd(), options.output);
 
+      if (!fs.existsSync(sourceDir)) {
+        throw new Error(
+          `Controller source directory not found at ${sourceDir}. ` +
+            "Pass --source <path> to say where the web controller lives.",
+        );
+      }
+
       const unsafe = unsafeTargetReason(
         targetDir,
         sourceDir,
@@ -140,7 +147,12 @@ export const bundleCommand = new Command("bundle")
 
       // 2. Verify Dist
       if (!fs.existsSync(distDir)) {
-        throw new Error(`Build output not found at ${distDir}`);
+        throw new Error(
+          `Build output not found at ${distDir}. ` +
+            (options.build
+              ? "The controller's build script must write to dist/."
+              : "Build the controller first, or drop --no-build."),
+        );
       }
 
       // 3. Clean Target

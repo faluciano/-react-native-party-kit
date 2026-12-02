@@ -92,8 +92,15 @@ export const simulateCommand = new Command("simulate")
         }
       });
 
-      ws.addEventListener("error", (e) => {
-        console.error(`[Bot ${i}] Error:`, e);
+      ws.addEventListener("error", () => {
+        if (everConnected) {
+          console.error(`[Bot ${i}] Connection error`);
+          return;
+        }
+        console.error(
+          `[Bot ${i}] Could not connect to ${url}. Is the host running? ` +
+            "The WebSocket port is the host's HTTP port + 2 (8082 by default) and the path is /ws.",
+        );
       });
 
       bots.push(ws);

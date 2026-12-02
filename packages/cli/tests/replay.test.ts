@@ -230,5 +230,25 @@ describe("replay command", () => {
 
     expect((thrown as ExitError).code).toBe(1);
     expect(errors.join("\n")).toContain("must export");
+    // Names what the module does export, so a misnamed reducer is obvious.
+    expect(errors.join("\n")).toContain("notAReducer");
+  });
+
+  test("accepts a reducer exported as 'gameReducer', as couch-kit init scaffolds it", async () => {
+    const scaffolded = path.join(tmpDir, "scaffolded.mjs");
+    fs.writeFileSync(
+      scaffolded,
+      `export const initialState = { count: 0 };
+export const gameReducer = (state, action) =>
+  action.type === "INC" ? { ...state, count: (state.count ?? 0) + 1 } : state;
+`,
+    );
+
+    const replay = await loadReplay();
+    await replay.parseAsync([recordingPath, scaffolded, "--json"], {
+      from: "user",
+    });
+
+    expect(JSON.parse(logs.join("\n")).finalState.count).toBe(3);
   });
 });

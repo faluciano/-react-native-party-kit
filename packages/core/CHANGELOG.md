@@ -1,5 +1,13 @@
 # @couch-kit/core
 
+## 0.11.2
+
+### Patch Changes
+
+- [#256](https://github.com/faluciano/react-native-couch-kit/pull/256) [`415eda3`](https://github.com/faluciano/react-native-couch-kit/commit/415eda3195d1b536dd52b455a41514b00532d3dd) Thanks [@faluciano](https://github.com/faluciano)! - `createGameReducer` throws `Reducer returned undefined for action "X"` when the game's reducer returns `undefined`, which is what a `switch` with no `default: return state` does. The host keeps the previous state and reports the error through `onError`. Before, the state silently became `undefined` and the first symptom was a crash on `state.players` somewhere else.
+
+  Docs: the host README documents `project`, `authorizeAction`, `maxMessageBytes`, `getState`, `subscribeActions` and recording with `useActionRecorder({ source })`, shows `useGameHost<GameState, GameAction>()` (the untyped form did not compile), and gives the dev WebSocket URL with its `/ws` path. The runtime README lists the package's exports.
+
 ## 0.11.1
 
 ### Patch Changes

@@ -4,11 +4,28 @@ Transport-neutral authoritative game runtime for Couch Kit hosts.
 
 The runtime owns canonical game state, player sessions, action authorization,
 rate limiting, and throttled state broadcasts. Platform packages provide the
-connection transport, such as the React Native WebSocket host or a future
-browser WebRTC host.
+connection transport: the React Native WebSocket host (`@couch-kit/host`) and
+the browser relay display (`@couch-kit/display`).
 
 Most applications should use `@couch-kit/host` rather than constructing the
 runtime directly.
+
+## Exports
+
+- `GameHostRuntime`: the runtime itself. `getState`, `subscribe`,
+  `subscribeActions`, `dispatch`, `handleConnection` / `handleMessage` /
+  `handleDisconnect` (what a transport calls), `setTransport`, `updateConfig`,
+  `resendState`, `stop`.
+- `GameHostRuntimeConfig`: `reducer`, `initialState`, `project`,
+  `authorizeAction`, `stateThrottleMs`, `disconnectTimeout`, `debug`, and the
+  callbacks `onPlayerJoined`, `onPlayerLeft`, `onPlayerAssetsLoaded`, `onError`.
+- `GameRuntimeTransport`, `AddressedMessage`: the interface a transport
+  implements (`send`, `broadcast`, optional `sendMany`).
+- `isActionRejection`, `ActionRejection`: the `{ reject }` result of
+  `authorizeAction`.
+- Building blocks, exported for transports and tests rather than for games:
+  `HostSessionManager`, `ActionRateLimiter`, `BroadcastScheduler`,
+  `isValidClientMessage`, `sanitizePlayerName`, `sanitizePlayerAvatar`.
 
 ## Hidden information and player actions
 
@@ -38,7 +55,8 @@ const config = {
   reducer,
   project: createPlayerView,
   authorizeAction: (action, playerId, state) => {
-    if (HOST_ONLY.has(action.type)) return { reject: "Only the TV can do that" };
+    if (HOST_ONLY.has(action.type))
+      return { reject: "Only the TV can do that" };
     if (action.type === "GAME_ACTION") {
       // Never trust a player ID inside the payload.
       return { ...action, payload: { ...action.payload, playerId } };
@@ -61,7 +79,6 @@ A client that sends an `ACTION` with an `id` (`sendActionWithResult` in
 That code is `FORBIDDEN_ACTION` from `authorizeAction`, or `ACTION_FAILED` when
 the reducer threw. Actions sent without an `id` behave as before: silence on
 success, `ERROR` on refusal.
-
 
 ## Lifecycle callbacks
 

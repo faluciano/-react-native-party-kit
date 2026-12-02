@@ -48,13 +48,25 @@ export const replay = new Command("replay")
         const reducerModule = await import(
           pathToFileURL(resolvedReducerPath).href
         );
-        const reducer = reducerModule.default ?? reducerModule.reducer;
+        const reducer =
+          [
+            reducerModule.default,
+            reducerModule.reducer,
+            reducerModule.gameReducer,
+          ].find((candidate) => typeof candidate === "function") ?? null;
 
-        if (typeof reducer !== "function") {
+        if (reducer === null) {
+          const found = Object.keys(reducerModule).filter(
+            (key) => key !== "default",
+          );
           console.error(
-            "Error: Reducer module must export a default function or named 'reducer' export",
+            "Error: Reducer module must export the reducer as its default export, or as 'reducer' or 'gameReducer'. " +
+              (found.length > 0
+                ? `It exports: ${found.join(", ")}`
+                : "It has no named exports."),
           );
           process.exit(1);
+          return;
         }
 
         const result = replayActions(recording, reducer);

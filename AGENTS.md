@@ -32,6 +32,7 @@ bun run test       # run all package tests
 bun run lint       # Prettier formatting check + changeset header lint (no ESLint)
 bun run format     # apply Prettier formatting
 bun run typecheck  # type-check all packages (core first, then others)
+bun run check:readme  # typecheck the README quickstart snippets (after build)
 ```
 
 Build order: `core` → `runtime` → `client` → `display`, then `host`, `cli`, and `devtools`. The build script handles this automatically.

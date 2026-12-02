@@ -228,7 +228,11 @@ describe("simulate bots", () => {
       while (Date.now() < deadline && errors.length === 0) {
         await Bun.sleep(20);
       }
-      expect(errors.some((e) => e.startsWith("[Bot 0] Error:"))).toBe(true);
+      // Says what could not be reached and how the address is formed, not a
+      // dump of the socket's error event.
+      const message = errors.find((e) => e.startsWith("[Bot 0]")) ?? "";
+      expect(message).toContain(`Could not connect to ws://localhost:${port}`);
+      expect(message).toContain("/ws");
 
       // Every bot is gone and none ever connected: exit with a failure
       // instead of idling forever.

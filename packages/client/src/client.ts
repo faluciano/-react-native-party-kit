@@ -90,7 +90,7 @@ export interface ClientConfig<S extends IGameState, A extends IAction> {
    * `url`/`wsPort`. Called on every (re)connect, so it must return a fresh,
    * already-connecting transport each time.
    */
-  createTransport?: CreateClientTransport;
+  createTransport?: CreateClientTransport | undefined;
   /**
    * Identifies what `createTransport` connects to. Changing it closes the
    * current connection and opens a fresh one, with the retry budget reset.

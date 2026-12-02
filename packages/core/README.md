@@ -211,12 +211,17 @@ Derives a stable, public player ID from a secret UUID using SHA-256, taking the 
 | `KEEPALIVE_INTERVAL`     | `30000`          | Server-side keepalive ping interval (ms)                 |
 | `KEEPALIVE_TIMEOUT`      | `10000`          | Keepalive timeout before disconnect (ms)                 |
 
+### Replay
+
+`replayActions(recording, reducer)` runs a recording (`{ initialState, actions }`, as `useActionRecorder` in `@couch-kit/host` produces) through your reducer and returns `{ finalState, snapshots, duration, actionCount }`. Pass the game's own reducer; internal actions in the recording are handled for you. `couch-kit replay` is the command-line form.
+
 ### Protocol Types
 
 Low-level message types and constants used by host/client:
 
 - `ClientMessage` -- Union of all client-to-host message shapes (`JOIN`, `ACTION`, `PING`, `ASSETS_LOADED`)
-- `HostMessage` -- Union of all host-to-client message shapes (`WELCOME`, `STATE_UPDATE`, `PONG`, `RECONNECTED`, `ERROR`)
+- `HostMessage` -- Union of all host-to-client message shapes (`WELCOME`, `STATE_UPDATE`, `PONG`, `RECONNECTED`, `ACTION_RESULT`, `ERROR`)
+- `ErrorCodes` / `ErrorCode` -- The codes the host sends in `ERROR` and in a failed `ACTION_RESULT`: `INVALID_MESSAGE`, `INVALID_SECRET`, `ALREADY_JOINED`, `JOIN_FAILED`, `FORBIDDEN_ACTION`, `NOT_JOINED`, `RATE_LIMITED`, `ACTION_FAILED`
 - `MessageTypes` -- Const object with all message type strings
 
 ### Protocol Definitions

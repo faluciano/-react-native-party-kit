@@ -69,6 +69,30 @@ describe("bundle command error handling", () => {
     expect((thrown as ExitError).code).toBe(1);
     expect(errors.join("\n")).toContain("Build output not found");
   });
+
+  test("says so when the controller source directory does not exist", async () => {
+    const { bundleCommand } = await import("../src/commands/bundle");
+
+    let thrown: unknown;
+    try {
+      await bundleCommand.parseAsync(
+        [
+          "--source",
+          path.join(tmpDir, "missing-controller"),
+          "--output",
+          path.join(tmpDir, "out"),
+        ],
+        { from: "user" },
+      );
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect((thrown as ExitError).code).toBe(1);
+    const message = errors.join("\n");
+    expect(message).toContain("Controller source directory not found");
+    expect(message).toContain("--source");
+  });
 });
 
 describe("bundle output guard", () => {
