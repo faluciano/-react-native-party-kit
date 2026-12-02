@@ -32,7 +32,9 @@ Config:
 - `wsPort?`: WebSocket port override (default: auto-detected from page URL using HTTP port + 2)
 - `name?`: player display name (default: `"Player"`)
 - `avatar?`: player avatar emoji (default: `"\u{1F600}"`)
-- `maxRetries?`: maximum reconnection attempts before giving up (default: `5`)
+- `maxRetries?`: how many reconnection attempts back off exponentially (default: `5`). After them the client keeps trying about once per `maxDelay` while the page is visible; see `keepRetrying`
+- `keepRetrying?`: keep reconnecting after the `maxRetries` fast attempts, for as long as the page is visible (default: `true`). A hidden page stops and reconnects when shown again. Final closes (wrong room code, full game) are never retried. `false` gives up after `maxRetries`
+- `random?`: source of randomness for the reconnection delays (default: `Math.random`). Every delay is spread below its backoff ceiling, so phones that dropped together do not all reconnect in the same instant
 - `baseDelay?`: base delay in ms for exponential backoff reconnection (default: `1000`)
 - `maxDelay?`: maximum delay in ms cap for reconnection backoff (default: `10000`)
 - `optimisticTimeoutMs?`: how long an optimistic update may stand without the host confirming it (default: `2000`; `0` disables). See [Optimistic updates](#optimistic-updates).

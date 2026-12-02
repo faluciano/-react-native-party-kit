@@ -46,6 +46,39 @@ describe("useDebugPanel", () => {
     expect(typeof _stateEntry.timestamp).toBe("number");
   });
 
+  test("recording a state change costs no render of its own", () => {
+    let renders = 0;
+    const { result, rerender } = renderHook(
+      ({ state }: { state: { n: number } }) => {
+        renders++;
+        return useDebugPanel({ state, status: "connected", rtt: null });
+      },
+      { initialProps: { state: { n: 0 } } },
+    );
+    const before = renders;
+    for (let n = 1; n <= 10; n++) rerender({ state: { n } });
+
+    // One render per state the parent passed in; the history rides along.
+    expect(renders - before).toBe(10);
+    expect(result.current.stateHistory).toHaveLength(11);
+  });
+
+  test("clearHistory empties the state history and shows it", () => {
+    const { result, rerender } = renderHook(
+      ({ state }: { state: { n: number } }) =>
+        useDebugPanel({ state, status: "connected", rtt: null }),
+      { initialProps: { state: { n: 0 } } },
+    );
+    rerender({ state: { n: 1 } });
+    expect(result.current.stateHistory).toHaveLength(2);
+
+    act(() => result.current.clearHistory());
+    expect(result.current.stateHistory).toHaveLength(0);
+
+    rerender({ state: { n: 2 } });
+    expect(result.current.stateHistory.map((e) => e.state)).toEqual([{ n: 2 }]);
+  });
+
   test("captures by default when given a client's fields without `enabled`", () => {
     const { result, rerender } = renderHook(
       ({ state }: { state: { n: number } | null }) =>

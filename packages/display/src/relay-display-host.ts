@@ -104,6 +104,18 @@ export interface RelayDisplayHostOptions<
    * its phones. Set `false` to have any drop end the room, as before.
    */
   resume?: boolean;
+  /**
+   * Timing of the reconnect attempts after a drop. Each wait starts at
+   * `baseDelayMs` (default 250), doubles per failure up to `maxDelayMs`
+   * (default 4000), and is spread between half of that and all of it by
+   * `random` (default `Math.random`), so the displays a relay restart dropped
+   * together do not all return in the same instant. Mostly for tests.
+   */
+  reconnect?: {
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    random?: () => number;
+  };
 }
 
 /**
@@ -153,6 +165,9 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
   /** When the connection dropped, while reconnecting. */
   private awaySince: number | null = null;
   private reconnectAttempts = 0;
+  private readonly reconnectBaseDelayMs: number;
+  private readonly reconnectMaxDelayMs: number;
+  private readonly random: () => number;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: RelayDisplayHostOptions<S, A>) {
@@ -162,8 +177,13 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
       onRoomCode,
       onStatusChange,
       resume,
+      reconnect,
       ...runtimeConfig
     } = options;
+    this.reconnectBaseDelayMs =
+      reconnect?.baseDelayMs ?? RECONNECT_BASE_DELAY_MS;
+    this.reconnectMaxDelayMs = reconnect?.maxDelayMs ?? RECONNECT_MAX_DELAY_MS;
+    this.random = reconnect?.random ?? Math.random;
     // Throws for a missing url now, with a message that names it, rather than
     // from inside connect().
     relayRoomUrl(url, roomId);
@@ -340,9 +360,14 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
       this.endRoom("Could not reach the relay before the room expired");
       return;
     }
+    const ceiling = Math.min(
+      this.reconnectBaseDelayMs * 2 ** this.reconnectAttempts,
+      this.reconnectMaxDelayMs,
+    );
+    // Between half the ceiling and all of it: still backing off, but not in
+    // step with every other display the same relay restart dropped.
     const delay = Math.min(
-      RECONNECT_BASE_DELAY_MS * 2 ** this.reconnectAttempts,
-      RECONNECT_MAX_DELAY_MS,
+      Math.floor(ceiling * (0.5 + this.random() * 0.5)),
       remaining,
     );
     this.reconnectAttempts++;
@@ -409,33 +434,50 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
    * and four — and between one and four against the relay's per-connection rate
    * limit, which the display shares across all its fan-out.
    *
-   * Falls back to individual sends if the combined frame would exceed the
-   * relay's message ceiling: N views in one envelope is N times the bytes, and
-   * a frame the relay rejects delivers nothing to anyone. Splitting costs
-   * messages; being dropped costs the game.
+   * The relay drops a frame over its message ceiling and delivers nothing to
+   * anyone, so views that do not fit one frame are packed into as few frames
+   * as will hold them. Each view is serialized once, measured, and placed; a
+   * view too large for a frame of its own goes through {@link sendEnvelope},
+   * which trims and reports it.
    */
   private sendMultiEnvelope(entries: readonly AddressedMessage[]): void {
     if (!this.socketOpen || this.resuming) return;
 
-    const payloads: Record<string, string> = {};
-    for (const { connectionId, message } of entries) {
-      payloads[connectionId] = JSON.stringify(message);
-    }
-
-    const frame = JSON.stringify({
+    // `{"type":"DATA_MULTI","roomId":"…","payloads":{` … `}}`, assembled by
+    // hand so each view's JSON is produced (and escaped) exactly once.
+    const head = JSON.stringify({
       type: RelayMessageTypes.DATA_MULTI,
       roomId: this.assignedRoomId ?? undefined,
-      payloads,
     });
+    const prefix = `${head.slice(0, -1)},"payloads":{`;
+    const suffix = "}}";
+    const overhead = frameByteLength(prefix) + suffix.length;
 
-    if (frameByteLength(frame) > DEFAULT_MAX_MESSAGE_BYTES) {
-      for (const { connectionId, message } of entries) {
+    let pieces: string[] = [];
+    let bytes = overhead;
+    const flushFrame = (): void => {
+      if (pieces.length === 0) return;
+      this.ws.send(prefix + pieces.join(",") + suffix);
+      pieces = [];
+      bytes = overhead;
+    };
+
+    for (const { connectionId, message } of entries) {
+      const piece = `${JSON.stringify(connectionId)}:${JSON.stringify(
+        JSON.stringify(message),
+      )}`;
+      const pieceBytes = frameByteLength(piece);
+      if (overhead + pieceBytes > DEFAULT_MAX_MESSAGE_BYTES) {
+        // Too large even alone.
         this.sendEnvelope(message, connectionId);
+        continue;
       }
-      return;
+      // +1 for the comma that joins it to the pieces before it.
+      if (bytes + pieceBytes + 1 > DEFAULT_MAX_MESSAGE_BYTES) flushFrame();
+      pieces.push(piece);
+      bytes += pieceBytes + 1;
     }
-
-    this.ws.send(frame);
+    flushFrame();
   }
 
   private sendEnvelope(message: HostMessage, to?: string): void {

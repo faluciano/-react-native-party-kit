@@ -8,6 +8,7 @@ import {
   ErrorCodes,
   createGameReducer,
   generateId,
+  shareStructure,
   type ActionResult,
   type HostMessage,
   type IGameState,
@@ -18,6 +19,7 @@ import { useServerTime } from "./time-sync";
 import {
   resolveWebSocketUrl,
   computeBackoffDelay,
+  computeSteadyRetryDelay,
   shouldReconnect,
   isRecoverableClose,
   resolveSessionSecret,
@@ -53,12 +55,32 @@ export interface ClientConfig<S extends IGameState, A extends IAction> {
   initialState: S;
   name?: string; // Player display name (default: "Player")
   avatar?: string; // Player avatar emoji (default: "\u{1F600}")
-  /** Maximum reconnection attempts before giving up (default: 5). */
+  /**
+   * How many reconnection attempts back off exponentially (default: 5). After
+   * them the client does not give up: it keeps trying every `maxDelay` or so
+   * while the page is visible (see `keepRetrying`).
+   */
   maxRetries?: number;
   /** Base delay (ms) for exponential backoff reconnection (default: 1000). */
   baseDelay?: number;
   /** Maximum delay (ms) cap for reconnection backoff (default: 10000). */
   maxDelay?: number;
+  /**
+   * Keep reconnecting after the `maxRetries` exponential attempts, at about
+   * one attempt per `maxDelay`, for as long as the page is visible (default:
+   * true). A TV app that takes a minute to relaunch, or a relay deploy, then
+   * costs the players nothing. A hidden page stops and reconnects when it is
+   * shown again (`reconnectOnResume`). Final closes (a wrong room code, a full
+   * game) are never retried. `false` gives up after `maxRetries` attempts.
+   */
+  keepRetrying?: boolean;
+  /**
+   * Source of randomness for the reconnection delays (default:
+   * `Math.random`). Each delay is spread below its backoff ceiling so clients
+   * that dropped together do not reconnect together. For tests: `() => 1`
+   * (strictly, just under 1) makes delays the full ceiling.
+   */
+  random?: () => number;
   /**
    * How long (ms) an optimistic update may stand without the host confirming
    * it (default: 2000). The host only broadcasts when its state changes, so an
@@ -205,6 +227,11 @@ export function useGameClient<S extends IGameState, A extends IAction>(
     createGameReducer(config.reducer ?? ((current: S) => current)),
     config.initialState,
   );
+
+  // The last host state dispatched into the reducer. Without a local reducer
+  // nothing else can change the state, so an update identical to it need not
+  // be dispatched at all (useReducer would still run this hook to find out).
+  const lastHydrated = useRef<S | null>(null);
 
   const socketRef = useRef<ClientTransport | null>(null);
   // The transport once it is open, as state: time sync has to re-run when the
@@ -454,16 +481,35 @@ export function useGameClient<S extends IGameState, A extends IAction>(
             }
             if (assetsLoaded.current) sendAssetsLoaded();
             break;
-          case "hydrate":
+          case "hydrate": {
             // Full state replacement from the host's authoritative state. It
             // supersedes any optimistic update, so no fallback is needed.
-            lastServerState.current = effect.state;
+            //
+            // The update is freshly parsed JSON: every object in it is new,
+            // even the parts that did not change. Reuse the previous state's
+            // subtrees where they are equal, so an update that repeats what
+            // is already here causes no render, and memoized slices hold.
+            const hydrated = shareStructure(
+              lastServerState.current,
+              effect.state,
+            );
+            lastServerState.current = hydrated;
             cancelRollback();
+            // With a local reducer an optimistic update may be standing, and
+            // the dispatch is what replaces it: always dispatch then.
+            if (
+              !configRef.current.reducer &&
+              Object.is(hydrated, lastHydrated.current)
+            ) {
+              break;
+            }
+            lastHydrated.current = hydrated;
             dispatchLocal({
               type: InternalActionTypes.HYDRATE,
-              payload: effect.state,
+              payload: hydrated,
             } as InternalAction<S>);
             break;
+          }
           case "pong":
             handlePongRef.current(effect.payload);
             break;
@@ -533,25 +579,41 @@ export function useGameClient<S extends IGameState, A extends IAction>(
       }
       configRef.current.onDisconnect?.();
 
-      // Don't reconnect if the close was intentional or if the server
-      // sent a policy/unexpected error close code, or once retries are exhausted.
+      // Don't reconnect if the close was intentional or the server sent a
+      // final close code.
+      if (intentionalClose.current || !isRecoverableClose(code)) return;
+
+      const random = configRef.current.random ?? Math.random;
+      let delay: number;
       if (
-        !shouldReconnect({
-          intentionalClose: intentionalClose.current,
+        shouldReconnect({
+          intentionalClose: false,
           closeCode: code,
           attempts: reconnectAttempts.current,
           maxRetries,
         })
-      )
-        return;
-
-      // Exponential backoff reconnection
-      const delay = computeBackoffDelay(
-        reconnectAttempts.current,
-        baseDelay,
-        maxDelay,
-      );
-      reconnectAttempts.current++;
+      ) {
+        // Exponential backoff, spread below its ceiling: every phone in the
+        // room lost the host at the same instant, and must not return in one.
+        delay = computeBackoffDelay(
+          reconnectAttempts.current,
+          baseDelay,
+          maxDelay,
+          random,
+        );
+        reconnectAttempts.current++;
+      } else {
+        // The fast attempts are used up. Keep trying, slowly, while someone
+        // can see the page; a hidden page reconnects when it is shown again.
+        if (configRef.current.keepRetrying === false) return;
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
+        delay = computeSteadyRetryDelay(maxDelay, random);
+      }
 
       if (configRef.current.debug)
         console.log(`[GameClient] Reconnecting in ${delay}ms...`);

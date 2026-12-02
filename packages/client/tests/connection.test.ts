@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   resolveWebSocketUrl,
   computeBackoffDelay,
+  computeSteadyRetryDelay,
   shouldReconnect,
   isRecoverableClose,
   resolveSessionSecret,
@@ -78,6 +79,19 @@ describe("computeBackoffDelay", () => {
   test("caps at maxDelay", () => {
     expect(computeBackoffDelay(4, 1000, 10000)).toBe(10000);
     expect(computeBackoffDelay(10, 1000, 10000)).toBe(10000);
+  });
+
+  test("with a random source the delay is spread below the ceiling", () => {
+    expect(computeBackoffDelay(2, 1000, 10000, () => 0)).toBe(0);
+    expect(computeBackoffDelay(2, 1000, 10000, () => 0.5)).toBe(2000);
+    expect(computeBackoffDelay(2, 1000, 10000, () => 0.999)).toBe(3996);
+    expect(computeBackoffDelay(9, 1000, 10000, () => 0.5)).toBe(5000);
+  });
+
+  test("the steady pace stays between half of maxDelay and all of it", () => {
+    expect(computeSteadyRetryDelay(10000, () => 0)).toBe(5000);
+    expect(computeSteadyRetryDelay(10000, () => 0.5)).toBe(7500);
+    expect(computeSteadyRetryDelay(10000, () => 0.999)).toBe(9995);
   });
 
   test("works with the package default delays", () => {
