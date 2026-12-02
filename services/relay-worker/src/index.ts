@@ -11,6 +11,7 @@
  */
 
 import { generateRoomCode } from "../../relay/src/rooms";
+import { rateLimitKey } from "./rate-key";
 import { ASSIGNED_CODE_HEADER, ROUTED_CODE_HEADER } from "./room";
 
 export { RelayRoom } from "./room";
@@ -21,6 +22,11 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** Caps new connections per IP (see `ratelimits` in wrangler.jsonc). */
   CONNECT_LIMITER: RateLimit;
+  /**
+   * Caps new rooms per IP, far below {@link Env.CONNECT_LIMITER}: a room is a
+   * Durable Object, and creating one needs no room code.
+   */
+  MINT_LIMITER: RateLimit;
 }
 
 /**
@@ -119,9 +125,20 @@ export default {
     // per room instead (see RelayRoom.fetch).
     const ip = request.headers.get("CF-Connecting-IP");
     if (ip) {
-      const { success } = await env.CONNECT_LIMITER.limit({ key: ip });
+      // IPv6 is keyed by /64: one subscriber holds a whole prefix.
+      const key = rateLimitKey(ip);
+      const { success } = await env.CONNECT_LIMITER.limit({ key });
       if (!success) {
         return new Response("Too many connections", { status: 429 });
+      }
+      // A display opens one room and keeps it (reconnecting goes through
+      // /r/CODE with its resume token), so new rooms get a much smaller
+      // budget than phones joining one.
+      if (minting) {
+        const mint = await env.MINT_LIMITER.limit({ key });
+        if (!mint.success) {
+          return new Response("Too many new rooms", { status: 429 });
+        }
       }
     }
 

@@ -128,11 +128,14 @@ export class FakeConfigServer {
   }
 
   /** Opens a new phone connection on `path`, as the native plugin would. */
-  connect(path = "/ws"): FakeServerWebSocket {
+  connect(
+    path = "/ws",
+    headers: Record<string, string> = {},
+  ): FakeServerWebSocket {
     const handler = this.wsHandlers.get(path);
     if (!handler) throw new Error(`No WebSocket handler for ${path}`);
     const ws = new FakeServerWebSocket();
-    handler(ws, { path, query: "", headers: {} });
+    handler(ws, { path, query: "", headers });
     return ws;
   }
 

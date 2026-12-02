@@ -27,14 +27,27 @@ The relay is a public endpoint, so it bounds the blast radius of a hostile
 client without any external dependency (all limits are in-memory, per process,
 matching the single-instance model). Defaults are generous for party-game scale:
 
-| Limit                       | Default | Env override                      | On breach                                                                         |
-| --------------------------- | ------- | --------------------------------- | --------------------------------------------------------------------------------- |
-| Messages / player / second  | 75      | _(code: `messagesPerWindow`)_     | `RATE_LIMITED` error, then socket closed (`1008`)                                 |
-| Messages / host / second    | 1200    | _(code: `hostMessagesPerWindow`)_ | `RATE_LIMITED` error, then socket closed (`1008`) — which ends the room           |
-| Concurrent rooms            | 1000    | _(code: `maxRooms`)_              | `SERVER_BUSY` error on `CREATE_ROOM`                                              |
-| Players per room            | 16      | _(code: `maxPlayersPerRoom`)_     | `ROOM_FULL` error on `JOIN_ROOM`                                                  |
-| Concurrent connections / IP | 50      | `MAX_CONNECTIONS_PER_IP`          | `429` on upgrade                                                                  |
-| Message size                | 256 KiB | _(code: `MAX_MESSAGE_BYTES`)_     | `MESSAGE_TOO_LARGE` error (frames over 512 KiB: socket closed by Bun with `1006`) |
+| Limit                                   | Default | Env override                            | On breach                                                                         |
+| --------------------------------------- | ------- | --------------------------------------- | --------------------------------------------------------------------------------- |
+| Messages / player / second              | 75      | _(code: `messagesPerWindow`)_           | `RATE_LIMITED` error, then socket closed (`1008`)                                 |
+| Messages / host / second                | 1600    | _(code: `hostMessagesPerWindow`)_       | `RATE_LIMITED` error, then socket closed (`1008`) — which ends the room           |
+| Player messages / room / second         | 1000    | _(code: `roomPlayerMessagesPerWindow`)_ | Messages past the budget are dropped, not forwarded; nobody is closed             |
+| Host messages to an empty room / second | 20      | _(code: `hostIdleMessagesPerWindow`)_   | Not relayed; past the budget, `RATE_LIMITED` and the host is closed               |
+| Joins / room / 10 seconds               | 40      | _(code: `joinsPerRoomWindow`)_          | `RATE_LIMITED` error, then that socket closed (`1008`)                            |
+| Failed joins / IP / minute              | 10      | `MAX_FAILED_JOINS_PER_MINUTE`           | New connections from that address get `429` for a minute (Bun relay only)         |
+| Concurrent rooms                        | 1000    | _(code: `maxRooms`)_                    | `SERVER_BUSY` error on `CREATE_ROOM`                                              |
+| Players per room                        | 16      | _(code: `maxPlayersPerRoom`)_           | `ROOM_FULL` error on `JOIN_ROOM`                                                  |
+| Concurrent connections / IP             | 50      | `MAX_CONNECTIONS_PER_IP`                | `429` on upgrade                                                                  |
+| Message size                            | 256 KiB | _(code: `MAX_MESSAGE_BYTES`)_           | `MESSAGE_TOO_LARGE` error (frames over 512 KiB: socket closed by Bun with `1006`) |
+
+How the message budgets fit together: the host answers each player message it
+is handed at most once, so capping what the relay forwards to it (1000 a
+second, all players together) caps its replies, and 1600 leaves it 600 a
+second for its own broadcasts. A full room with every player at the runtime's
+own limit (16 × 60) stays inside the 1000. A per-connection limit alone does
+not do this: each new connection starts with a fresh allowance, so a client
+that kept reconnecting could push the host over its budget, and a host over
+budget is closed — ending the room. The join limit slows that cycling down.
 
 Set `ALLOWED_ORIGINS` (comma-separated) to reject WebSocket upgrades from other
 origins with `403`; unset (the default) allows any origin, since displays are

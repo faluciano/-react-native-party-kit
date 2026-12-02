@@ -70,7 +70,17 @@ const DEFAULT_BACKSTOP_MS = 12 * 60 * 60 * 1000;
 interface RoomEnv {
   MAX_SOCKETS_PER_ROOM?: string;
   RESUME_BACKSTOP_MS?: string;
+  UNJOINED_TIMEOUT_MS?: string;
 }
+
+/**
+ * How long a socket may stay connected without creating or joining the room.
+ * A real client does one or the other at once. Idle sockets would otherwise
+ * fill the room's capacity and lock out phones, and the display trying to
+ * resume. Enforced when the next socket arrives (see {@link RelayRoom.fetch}):
+ * a hibernating object cannot keep a timer per socket.
+ */
+const DEFAULT_UNJOINED_TIMEOUT_MS = 10_000;
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -91,6 +101,8 @@ interface Attachment {
   assignedCode?: string;
   /** See {@link ROUTED_CODE_HEADER}. */
   routedCode?: string;
+  /** When the socket was accepted (ms). Absent on sockets from before this existed. */
+  acceptedAt?: number;
 }
 
 export class RelayRoom implements DurableObject {
@@ -105,6 +117,7 @@ export class RelayRoom implements DurableObject {
   private alarmIsBackstop = false;
   private readonly maxSockets: number;
   private readonly backstopMs: number;
+  private readonly unjoinedTimeoutMs: number;
   /**
    * Pending while a display is away. A scheduled callback cannot survive
    * hibernation, so its mere existence keeps this object in memory — which is
@@ -122,6 +135,29 @@ export class RelayRoom implements DurableObject {
       DEFAULT_MAX_SOCKETS,
     );
     this.backstopMs = positiveInt(env.RESUME_BACKSTOP_MS, DEFAULT_BACKSTOP_MS);
+    this.unjoinedTimeoutMs = positiveInt(
+      env.UNJOINED_TIMEOUT_MS,
+      DEFAULT_UNJOINED_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * Closes sockets that connected and then never created or joined the room.
+   * Run as each new socket arrives, so the ones that would be turned away at
+   * capacity (a phone, or the display resuming) find the room they are owed.
+   */
+  private sweepUnjoined(): void {
+    const cutoff = Date.now() - this.unjoinedTimeoutMs;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.attachment(ws);
+      if (!att || att.roomId || att.acceptedAt === undefined) continue;
+      if (att.acceptedAt > cutoff) continue;
+      try {
+        ws.close(RELAY_CLOSE_POLICY, "Did not join a room");
+      } catch {
+        // Already closed from the other side.
+      }
+    }
   }
 
   /**
@@ -309,7 +345,14 @@ export class RelayRoom implements DurableObject {
     // Sockets are accepted before they say anything, so without a cap one
     // address could keep opening them into a live room (each one costs this
     // single-threaded object a NOT_IN_ROOM reply per message it sends).
-    if (this.ctx.getWebSockets().length >= this.maxSockets) {
+    // Sockets that never joined are cleared out first, so idle ones cannot
+    // hold the room's capacity against a phone or a resuming display. A
+    // socket being closed may still be listed, so count the live ones.
+    this.sweepUnjoined();
+    const open = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws.readyState === WebSocket.OPEN).length;
+    if (open >= this.maxSockets) {
       return new Response("Room is at capacity", { status: 503 });
     }
     const routedCode = request.headers.get(ROUTED_CODE_HEADER);
@@ -322,6 +365,7 @@ export class RelayRoom implements DurableObject {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       peerId: crypto.randomUUID(),
+      acceptedAt: Date.now(),
       ...(assignedCode !== null ? { assignedCode } : {}),
       ...(routedCode !== null ? { routedCode } : {}),
     } satisfies Attachment);

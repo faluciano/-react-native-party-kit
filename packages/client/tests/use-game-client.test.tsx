@@ -805,6 +805,27 @@ describe("useGameClient connection health", () => {
     expect(result.current.status).toBe("disconnected");
   });
 
+  test("ROOM_FULL from the host is final and tells the UI why", async () => {
+    const errors: string[] = [];
+    const { result, transports } = setup({
+      onError: (e) => errors.push(e.code),
+    });
+    await act(async () => {
+      transports[0].open();
+      transports[0].receive({
+        type: "ERROR",
+        payload: { code: "ROOM_FULL", message: "This game is full" },
+      });
+      await wait(60);
+    });
+    expect(errors).toEqual(["ROOM_FULL"]);
+    expect(transports[0].closeCalled).toBe(true);
+    // Not retried: knocking again would get the same answer.
+    expect(transports).toHaveLength(1);
+    expect(result.current.status).toBe("disconnected");
+    expect(result.current.disconnectReason).toBe("ROOM_FULL");
+  });
+
   test("a terminal close clears the player id", async () => {
     const { result, transports } = await joined();
     await act(async () => {

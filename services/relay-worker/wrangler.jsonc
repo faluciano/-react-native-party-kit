@@ -31,6 +31,14 @@
       "name": "CONNECT_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 60, "period": 60 }
+    },
+    {
+      // New rooms (`/new`) per IP. A display opens one room and keeps it, so
+      // this is far tighter than the connection limit: without it, one client
+      // could create a room per connection and keep each Durable Object busy.
+      "name": "MINT_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 6, "period": 60 }
     }
   ]
 }

@@ -1,6 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":dependencyDashboard"],
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests"
+  ],
   "labels": ["dependencies"],
   "lockFileMaintenance": {
     "enabled": true,
@@ -13,14 +17,15 @@
       "enabled": false
     },
     {
-      "description": "Group all non-major devDependency updates into a single PR and auto-merge once CI (lint, typecheck, build, test) passes.",
+      "description": "Group all non-major devDependency updates into a single PR and auto-merge once CI (lint, typecheck, build, test) passes. Nothing younger than 3 days is taken: these merges are unreviewed, and a hijacked release is usually pulled within days.",
       "matchDepTypes": ["devDependencies"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "dev dependencies",
+      "minimumReleaseAge": "3 days",
       "automerge": true
     },
     {
-      "description": "Auto-merge the weekly Bun lockfile refresh once CI passes.",
+      "description": "Auto-merge the weekly Bun lockfile refresh once CI passes. What the refresh may pull in is held to the same 3-day floor by `minimumReleaseAge` in bunfig.toml, which Bun applies when it resolves.",
       "matchUpdateTypes": ["lockFileMaintenance"],
       "automerge": true
     },

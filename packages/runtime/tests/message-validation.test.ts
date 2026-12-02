@@ -5,6 +5,8 @@ import {
   frameByteLength,
   DEFAULT_MAX_MESSAGE_BYTES,
   DEFAULT_PLAYER_NAME,
+  MAX_PING_ID_LENGTH,
+  MAX_PLAYER_AVATAR_BYTES,
   MAX_PLAYER_AVATAR_LENGTH,
   MAX_PLAYER_NAME_LENGTH,
   sanitizePlayerAvatar,
@@ -143,5 +145,38 @@ describe("JOIN field sanitizing", () => {
     expect(
       sanitizePlayerAvatar("x".repeat(MAX_PLAYER_AVATAR_LENGTH + 1)),
     ).toBeUndefined();
+  });
+
+  test("measures an avatar in bytes, not characters", () => {
+    expect(MAX_PLAYER_AVATAR_BYTES).toBe(256);
+    // A short URL fits; so does an emoji sequence.
+    const url = "https://example.com/avatars/ana.png";
+    expect(sanitizePlayerAvatar(url)).toBe(url);
+    expect(sanitizePlayerAvatar("x".repeat(256))).toHaveLength(256);
+    // 100 emoji are 100 code points but 400 bytes.
+    expect(sanitizePlayerAvatar("😀".repeat(100))).toBeUndefined();
+  });
+
+  test("strips control characters from names and avatars", () => {
+    expect(sanitizePlayerName("A\u0000n\u001fa\u007f\u0085")).toBe("Ana");
+    expect(sanitizePlayerName("\u0001\u0002")).toBe("Player");
+    expect(sanitizePlayerAvatar("🎮\u0000\n")).toBe("🎮");
+    // Nothing but control characters is no avatar at all.
+    expect(sanitizePlayerAvatar("\u0001".repeat(200))).toBeUndefined();
+    // Each one JSON-escapes to six bytes; none may reach game state.
+    expect(sanitizePlayerAvatar("\u0001".repeat(16_384))).toBeUndefined();
+  });
+
+  test("refuses a PING whose id is longer than the cap", () => {
+    const ping = (id: string) => ({
+      type: "PING",
+      payload: { id, timestamp: 1 },
+    });
+    expect(isValidClientMessage(ping("x".repeat(MAX_PING_ID_LENGTH)))).toBe(
+      true,
+    );
+    expect(isValidClientMessage(ping("x".repeat(MAX_PING_ID_LENGTH + 1)))).toBe(
+      false,
+    );
   });
 });
