@@ -1,11 +1,12 @@
 import { join } from "path";
-import { appendFileSync, readFileSync, writeFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import { spawnSync } from "child_process";
 
 const PACKAGES_DIR = join(process.cwd(), "packages");
 const IS_CI = Boolean(process.env.CI);
+const DRY_RUN = process.argv.slice(2).includes("--dry-run");
 
-// List of packages to publish (order matters if there are strict dep chains, but parallel is usually fine for npm)
+// Dependency order across the workspace so lower-level packages publish first.
 const PACKAGES = [
   "core",
   "runtime",
@@ -38,7 +39,62 @@ function readPackageJson(pkgName: string) {
   return JSON.parse(readFileSync(getPackageJsonPath(pkgName), "utf-8"));
 }
 
-// 1. Gather all current versions
+function resolveTargetPackages(rawPathsReleased: string | undefined): string[] {
+  const trimmed = rawPathsReleased?.trim();
+  if (!trimmed) {
+    return [...PACKAGES];
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    throw new Error(
+      `Invalid PATHS_RELEASED JSON (${trimmed}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every((entry): entry is string => typeof entry === "string")
+  ) {
+    throw new Error(
+      `PATHS_RELEASED must be a JSON array of package paths, received: ${trimmed}`,
+    );
+  }
+
+  const knownPackages = new Set(PACKAGES);
+  const requested = new Set<string>();
+  for (const rawPath of parsed) {
+    const normalized = rawPath
+      .replace(/^\.\//, "")
+      .replace(/\/+$/, "")
+      .replace(/^packages\//, "");
+    if (!knownPackages.has(normalized)) {
+      throw new Error(
+        `Unknown package path in PATHS_RELEASED: "${rawPath}" (expected one of: ${PACKAGES.map((p) => `packages/${p}`).join(", ")})`,
+      );
+    }
+    requested.add(normalized);
+  }
+
+  // Preserve workspace dependency order.
+  return PACKAGES.filter((pkg) => requested.has(pkg));
+}
+
+const targetPackages = resolveTargetPackages(process.env.PATHS_RELEASED);
+
+if (targetPackages.length === 0) {
+  console.log("ℹ️  PATHS_RELEASED is empty — nothing to publish.");
+  process.exit(0);
+}
+
+if (DRY_RUN) {
+  console.log("🧪 Dry run enabled (passing --dry-run to npm publish).");
+}
+
+// 1. Gather all current versions across every workspace package so workspace:*
+//    references resolve accurately even when publishing a subset of packages.
 console.log("🔍 Resolving workspace versions...");
 const versionMap = new Map<string, string>();
 for (const pkg of PACKAGES) {
@@ -47,8 +103,12 @@ for (const pkg of PACKAGES) {
   console.log(`   ${json.name} -> ${json.version}`);
 }
 
-// 2. Publish each package
-for (const pkg of PACKAGES) {
+console.log(
+  `\n📋 Target packages (${targetPackages.length}): ${targetPackages.join(", ")}`,
+);
+
+// 2. Publish each target package (release-please creates git tags & GitHub Releases).
+for (const pkg of targetPackages) {
   console.log(`\n📦 Preparing to publish ${pkg}...`);
   const pkgPath = getPackageJsonPath(pkg);
   const originalContent = readFileSync(pkgPath, "utf-8");
@@ -89,34 +149,40 @@ for (const pkg of PACKAGES) {
   }
 
   try {
-    console.log(`   🚀 Publishing ${json.name}...`);
+    console.log(
+      `   🚀 ${DRY_RUN ? "Dry-run publishing" : "Publishing"} ${json.name}@${json.version}...`,
+    );
     const publishArgs = ["publish", "--access", "public"];
-    if (IS_CI) publishArgs.push("--provenance");
+    if (IS_CI && !DRY_RUN) publishArgs.push("--provenance");
+    if (DRY_RUN) publishArgs.push("--dry-run");
 
+    const captureStderr = IS_CI || DRY_RUN;
     const result = spawnSync("npm", publishArgs, {
       cwd: join(PACKAGES_DIR, pkg),
-      stdio: IS_CI ? ["pipe", "inherit", "pipe"] : "inherit",
+      stdio: captureStderr ? ["pipe", "inherit", "pipe"] : "inherit",
       timeout: 120_000,
       env: { ...process.env },
     });
 
     if (result.signal === "SIGTERM") {
-      console.error(`   ❌ Publish timed out for @couch-kit/${pkg}`);
-      if (IS_CI) failed = true;
+      console.error(`   ❌ Publish timed out for ${json.name}`);
+      if (IS_CI || DRY_RUN) failed = true;
     }
 
     if (failed) {
-      // Timed out in CI: already reported above.
+      // Timed out: already reported above.
     } else if (result.status !== 0) {
       const stderr = result.stderr?.toString() ?? "";
 
-      if (IS_CI) {
+      if (IS_CI || DRY_RUN) {
         if (isAlreadyPublishedError(stderr)) {
           console.log(
-            `   ℹ️  ${json.name} already published at this version, skipping.`,
+            `   ℹ️  ${json.name}@${json.version} already published${DRY_RUN ? " (dry-run tarball verified)" : ""}, skipping.`,
           );
         } else {
-          console.error(`   ❌ Failed to publish ${pkg}`);
+          console.error(
+            `   ❌ ${DRY_RUN ? "Dry-run publish failed" : "Failed to publish"} for ${pkg}`,
+          );
           if (stderr) console.error(stderr);
           if (result.stdout) console.error(result.stdout.toString());
           failed = true;
@@ -128,49 +194,25 @@ for (const pkg of PACKAGES) {
         );
       }
     } else {
-      console.log(`   ✅ Published ${pkg}`);
-
-      // Create the git tag so changesets/action@v1 can push it
-      const tag = `${json.name}@${json.version}`;
-      const tagResult = spawnSync("git", ["tag", tag], {
-        cwd: process.cwd(),
-        stdio: "pipe",
-      });
-      if (tagResult.status === 0) {
-        console.log(`   🏷️  Created tag: ${tag}`);
-      } else {
-        const tagErr = tagResult.stderr?.toString() ?? "";
-        // Tag may already exist (e.g., re-run) — not fatal
-        console.warn(`   ⚠️  Could not create tag ${tag}: ${tagErr.trim()}`);
+      if (DRY_RUN && result.stderr) {
+        process.stderr.write(result.stderr);
       }
-
-      // changesets/action@v1 detected publishes by parsing this stdout line.
-      console.log(`🦋  New tag:  ${tag}`);
-
-      // changesets/action@v2 no longer reads stdout: it passes CHANGESETS_OUTPUT,
-      // a path to an NDJSON file, and expects one `git-tag` event per published
-      // package. Without these events `published` stays false, so git tags are
-      // not pushed and no GitHub Release is created (this is why host 1.7.17
-      // and 2.0.0 published to npm with no release).
-      const outputPath = process.env.CHANGESETS_OUTPUT;
-      if (outputPath) {
-        const event = { type: "git-tag", tag, packageName: json.name };
-        appendFileSync(outputPath, `${JSON.stringify(event)}\n`);
-        console.log(`   📝 Recorded ${tag} in CHANGESETS_OUTPUT`);
-      }
+      console.log(
+        `   ✅ ${DRY_RUN ? "Dry-run passed for" : "Published"} ${json.name}@${json.version}`,
+      );
     }
   } catch (e) {
     console.error(`   ❌ Error publishing ${pkg}:`, e);
-    if (IS_CI) failed = true;
+    if (IS_CI || DRY_RUN) failed = true;
   } finally {
-    // 4. Revert changes
+    // 3. Revert package.json so workspace:* references remain untouched.
     if (modified) {
       console.log(`   🔄 Reverting package.json for ${pkg}`);
       writeFileSync(pkgPath, originalContent);
     }
   }
 
-  // Fail fast in CI, now that this package's package.json is restored.
+  // Fail fast in CI or dry-run, now that this package's package.json is restored.
   if (failed) process.exit(1);
 }
 

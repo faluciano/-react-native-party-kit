@@ -3,20 +3,67 @@ name: Release
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Run npm publish even if no new GitHub Releases were created (idempotent)"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: release
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+permissions: {}
 
 jobs:
-  release:
+  release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          # `app-id` is deprecated in favor of `client-id`. The action passes
+          # either straight through as the JWT issuer, which GitHub accepts as
+          # the App ID or the client ID, so the existing secret still works.
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          # Use the GitHub App token so opened/updated Release PRs trigger CI
+          # checks and are eligible for auto-merge.
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Enable auto-merge on Release PRs
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PRS_JSON: ${{ steps.release.outputs.prs }}
+        run: |
+          for pr in $(echo "$PRS_JSON" | jq -r '.[] | select(.number != null) | .number'); do
+            gh pr merge "$pr" --auto --squash --repo "$GITHUB_REPOSITORY"
+          done
+
+  publish:
+    needs: release-please
+    if: >-
+      needs.release-please.outputs.releases_created == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,35 +91,7 @@ jobs:
       - name: Test
         run: bun run test
 
-      - name: Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
-        with:
-          # `app-id` is deprecated in favor of `client-id`. The action passes
-          # either straight through as the JWT issuer, which GitHub accepts as
-          # the App ID or the client ID, so the existing secret still works.
-          client-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Create Release Pull Request or Publish
-        id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
-        with:
-          # changesets/action 2.1 renamed `version` and `publish` to the
-          # `-script` forms; the old names hard-fail the step.
-          version-script: bun run version
-          publish-script: bun run release
-          # 2.1 refuses a GITHUB_TOKEN env var that differs from this input,
-          # so the App token has to go here rather than in `env`.
-          github-token: ${{ steps.app-token.outputs.token }}
-          # The action tags each published package and creates its GitHub
-          # release from the CHANGELOG section itself (createGithubReleases
-          # defaults to true). A hand-rolled release step used to run after
-          # this one and fail on every package with "tag_name already
-          # exists", which went unnoticed while its failures were swallowed.
-
-      - name: Enable auto-merge
-        if: steps.changesets.outputs.pr-number
-        run: gh pr merge ${{ steps.changesets.outputs.pr-number }} --auto --squash
+      - name: Publish to npm
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PATHS_RELEASED: ${{ needs.release-please.outputs.releases_created == 'true' && needs.release-please.outputs.paths_released || '' }}
+        run: bun run release

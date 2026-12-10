@@ -12,7 +12,7 @@
   },
   "packageRules": [
     {
-      "description": "Internal workspace packages are versioned by the changesets release pipeline, never by Renovate. Their package.json references use the workspace:* protocol and must stay untouched.",
+      "description": "Internal workspace packages are versioned by the release-please release pipeline, never by Renovate. Their package.json references use the workspace:* protocol and must stay untouched.",
       "matchPackageNames": ["@couch-kit/*"],
       "enabled": false
     },

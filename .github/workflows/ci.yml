@@ -29,7 +29,7 @@ jobs:
           key: bun-${{ hashFiles('bun.lock') }}
           restore-keys: bun-
       - run: bun install --frozen-lockfile
-      # Prettier formatting check + changeset header lint (there is no ESLint).
+      # Prettier formatting check (there is no ESLint).
       - run: bun run lint
       - run: bun run typecheck
 
@@ -124,29 +124,3 @@ jobs:
         run: bun add --dev react-native@${{ matrix.react-native }} --cwd packages/host
       - name: Typecheck host with RN ${{ matrix.react-native }}
         run: bun run --filter '@couch-kit/host' typecheck
-
-  # Require a changeset on human PRs that touch published packages. Skipped for
-  # the automated Changesets "Version Packages" PR and for Renovate dependency
-  # PRs (a job skipped via `if:` counts as passing for branch protection). If a
-  # Renovate runtime-dependency bump should ship to consumers, add a changeset
-  # to that PR by hand.
-  changesets:
-    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main' && !startsWith(github.head_ref, 'renovate/')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: package.json
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-
-      - run: bun install --frozen-lockfile
-      - run: bunx changeset status --since=origin/main
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
