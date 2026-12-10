@@ -13,7 +13,7 @@ you are expected to uphold it.
 bun install        # install dependencies
 bun run build      # build all packages
 bun run test       # run tests
-bun run lint       # Prettier formatting check + changeset header lint
+bun run lint       # Prettier formatting check
 bun run format     # apply Prettier formatting
 bun run typecheck  # type-check
 ```
@@ -49,42 +49,38 @@ run `bun test` from `services/relay` (CI does this in the `relay` job).
 
 1. Create a branch from `main`
 2. Make your changes
-3. Add a changeset: `bun run changeset`
-   - Select which packages are affected
-   - Choose the semver bump type (patch / minor / major)
-   - Write a summary of the change
-4. Commit and push
-5. Open a PR to `main`
-6. CI runs: lint (Prettier formatting check, changeset header lint, and typecheck), test, relay, build, and changeset validation
-7. Get review and merge
+3. Commit and push using [Conventional Commits](https://www.conventionalcommits.org/) (e.g., `fix(client): ...`, `feat(host): ...`, `perf(runtime): ...`, `chore: ...`)
+4. Open a PR to `main` (keep the PR title in Conventional Commits format when squash-merging)
+5. CI runs: lint (Prettier formatting check and typecheck), test, relay, and build
+6. Get review and merge
 
-## Changesets
+## Commit Conventions & Versioning
 
-This project uses [Changesets](https://github.com/changesets/changesets) for version management.
+This project uses [release-please](https://github.com/googleapis/release-please) with [Conventional Commits](https://www.conventionalcommits.org/) for automated versioning and changelog generation:
 
-- Every PR that changes published packages **must** include a changeset
-- CI will fail if a changeset is missing
-- Run `bun run changeset` to create one
-- Changesets are consumed during the release process
+- `fix:` / `perf:` / `revert:` / `deps:` — triggers a **patch** release for touched packages
+- `feat:` — triggers a **minor** release for touched packages
+- `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer — triggers a **major** release for `>=1.0.0` packages (`@couch-kit/host`, `@couch-kit/devtools`) and a **minor** release for `0.x` packages (`bump-minor-pre-major: true`)
+- `chore:`, `docs:`, `test:`, `refactor:`, `ci:`, `build:`, `style:` — do not trigger a release on their own
+- Workspace dependents of bumped packages automatically receive a patch bump via `release-please`'s `node-workspace` plugin while keeping `workspace:*` intact in `package.json`
 
 ## Release Process
 
-Releases are automated via GitHub Actions:
+Releases are automated via GitHub Actions (`.github/workflows/release.yml`):
 
-1. When PRs with changesets merge to `main`, the Changesets bot opens a **"Version Packages"** PR
-2. This PR bumps versions in `package.json` and updates `CHANGELOG.md` files
-3. When the maintainer merges the Version Packages PR, the release workflow:
-   - Publishes all changed packages to npm
-   - Creates git tags (e.g., `@couch-kit/core@0.6.0`)
-   - Creates GitHub Releases
+1. When releasable commits merge to `main`, `release-please` opens (or updates) a **Release PR** that bumps affected `package.json` versions, updates `.release-please-manifest.json`, and updates `CHANGELOG.md` files
+2. Auto-merge (`--squash`) is enabled on the Release PR once CI checks pass
+3. When the Release PR merges to `main`, the release workflow:
+   - Creates git tags (e.g., `@couch-kit/core@0.12.0`) and GitHub Releases via `release-please`
+   - Builds, tests, and publishes the released packages to npm via `scripts/publish.ts` using OIDC trusted publishing
 
-> **Tip:** The release workflow can also be triggered manually from the GitHub Actions tab via `workflow_dispatch`.
+> **Tip:** The release workflow can also be triggered manually from the GitHub Actions tab via `workflow_dispatch` (with `publish: true` to re-run idempotent npm publishing if needed).
 
 ### Release Cadence
 
-- **Regular releases** — The Version Packages PR is merged weekly (typically Monday)
-- **Hotfixes** — For critical bug fixes, the Version Packages PR is merged immediately
-- **Breaking changes** — Version Packages PR is held for review and coordination with dependents
+- **Regular releases** — Release PRs auto-merge once CI passes
+- **Hotfixes** — Merge a `fix:` PR to `main` and the resulting Release PR ships automatically
+- **Breaking changes** — Review and coordinate breaking PRs with dependents before merging to `main`
 
 ## Maintainer Reference
 
@@ -111,7 +107,7 @@ One-time setup per package (maintainer, on npmjs.com):
 The `main` branch has protection rules:
 
 - PRs are required (no direct pushes)
-- CI status checks must pass: `lint`, `test`, `build`, `changesets`
+- CI status checks must pass: `lint`, `test`, `build`
 - Stale approvals are dismissed on new pushes
 
 To configure branch protection via CLI:
@@ -119,7 +115,7 @@ To configure branch protection via CLI:
 ```bash
 gh api repos/{owner}/{repo}/branches/main/protection \
   --method PUT \
-  --field required_status_checks='{"strict":true,"contexts":["lint","test","build","changesets"]}' \
+  --field required_status_checks='{"strict":true,"contexts":["lint","test","build"]}' \
   --field enforce_admins=false \
   --field required_pull_request_reviews='{"dismiss_stale_reviews":true,"required_approving_review_count":0}' \
   --field restrictions=null

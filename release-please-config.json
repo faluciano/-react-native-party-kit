@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "tag-separator": "@",
+  "include-component-in-tag": true,
+  "include-v-in-tag": false,
+  "include-v-in-release-name": false,
+  "bump-minor-pre-major": true,
+  "changelog-sections": [
+    { "type": "feat", "section": "Features" },
+    { "type": "fix", "section": "Bug Fixes" },
+    { "type": "perf", "section": "Performance Improvements" },
+    { "type": "revert", "section": "Reverts" },
+    { "type": "deps", "section": "Dependencies" },
+    { "type": "docs", "section": "Documentation", "hidden": true },
+    { "type": "refactor", "section": "Code Refactoring", "hidden": true },
+    { "type": "test", "section": "Tests", "hidden": true },
+    { "type": "build", "section": "Build System", "hidden": true },
+    { "type": "ci", "section": "Continuous Integration", "hidden": true },
+    { "type": "chore", "section": "Miscellaneous Chores", "hidden": true },
+    { "type": "style", "section": "Styles", "hidden": true }
+  ],
+  "plugins": [
+    {
+      "type": "node-workspace",
+      "merge": true,
+      "updatePeerDependencies": false
+    }
+  ],
+  "packages": {
+    "packages/core": {
+      "component": "@couch-kit/core",
+      "package-name": "@couch-kit/core"
+    },
+    "packages/runtime": {
+      "component": "@couch-kit/runtime",
+      "package-name": "@couch-kit/runtime"
+    },
+    "packages/client": {
+      "component": "@couch-kit/client",
+      "package-name": "@couch-kit/client"
+    },
+    "packages/display": {
+      "component": "@couch-kit/display",
+      "package-name": "@couch-kit/display"
+    },
+    "packages/host": {
+      "component": "@couch-kit/host",
+      "package-name": "@couch-kit/host"
+    },
+    "packages/cli": {
+      "component": "@couch-kit/cli",
+      "package-name": "@couch-kit/cli"
+    },
+    "packages/devtools": {
+      "component": "@couch-kit/devtools",
+      "package-name": "@couch-kit/devtools"
+    }
+  }
+}

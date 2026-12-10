@@ -446,7 +446,7 @@ bun run test
 Run linting and type checking:
 
 ```bash
-bun run lint       # Prettier formatting check + changeset header lint
+bun run lint       # Prettier formatting check
 bun run typecheck
 ```
 
@@ -484,7 +484,7 @@ improves; never lower them without a good reason.
 
 ### 4. Code Style
 
-The project uses [Prettier](https://prettier.io/) for formatting (configured in `.prettierrc`). There is no ESLint: `bun run lint` checks that source, tests, and scripts are Prettier-formatted and lints changeset headers, and `bun run format` applies the formatting.
+The project uses [Prettier](https://prettier.io/) for formatting (configured in `.prettierrc`). There is no ESLint: `bun run lint` checks that source, tests, and scripts are Prettier-formatted, and `bun run format` applies the formatting.
 
 ### 5. Testing in a Real App (Yalc)
 
@@ -554,14 +554,14 @@ Not published, but part of the repo:
 
 ## 🔄 Release Flow
 
-This repo uses [Changesets](https://github.com/changesets/changesets) for versioning and publishing.
+This repo uses [release-please](https://github.com/googleapis/release-please) with [Conventional Commits](https://www.conventionalcommits.org/) for versioning, changelogs, and publishing.
 
 ### How it works
 
-1. **Every PR** must include a changeset (`bun changeset` to create one)
-2. On merge to `main`, the release workflow either:
-   - Creates a **"Version Packages"** PR if there are pending changesets
-   - **Publishes to npm** if the version PR was merged (no pending changesets)
+1. **Every PR** uses a Conventional Commit title (`feat:`, `fix:`, `perf:`, `chore:`, etc.)
+2. On merge to `main`, the release workflow:
+   - Opens or updates a **Release PR** (with auto-merge enabled) when releasable commits touch `packages/*`
+   - Tags, creates GitHub Releases, and **publishes released packages to npm** (with OIDC provenance) when the Release PR merges
 3. Consumer app repos ([domino](https://github.com/faluciano/domino-party-game), [buzz](https://github.com/faluciano/buzz-tv-party-game), [card-game-engine](https://github.com/faluciano/card-game-engine)) use **[Renovate](https://docs.renovatebot.com/)** to pick up new `@couch-kit/*` releases and open update PRs automatically
 
 ### Dogfooding consumers

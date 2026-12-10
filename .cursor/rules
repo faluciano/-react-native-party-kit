@@ -3,7 +3,7 @@ You are working on couch-kit, a TypeScript framework for local multiplayer TV pa
 Package manager: Bun (version pinned by packageManager in package.json). Never use npm/yarn/pnpm.
 Build: bun run build (core must build first)
 Test: bun run test
-Lint: bun run lint (Prettier formatting check + changeset header lint; there is no ESLint)
+Lint: bun run lint (Prettier formatting check; there is no ESLint)
 Format: bun run format
 Typecheck: bun run typecheck
 
@@ -19,6 +19,6 @@ Key rules:
 - Player IDs are derived from session secrets via SHA-256.
 - WebSocket port = HTTP port + 2 (default 8082).
 - workspace:* references in package.json are resolved at publish time. Never change them.
-- Every PR changing package source needs a changeset: bun run changeset
+- Use Conventional Commits for commit messages and PR titles (`fix:`, `feat:`, `perf:`, `chore:`, etc.) — release-please manages versions and changelogs.
 - Never edit CHANGELOG.md files directly.
 - Never bundle react or react-native (peer dependencies).
