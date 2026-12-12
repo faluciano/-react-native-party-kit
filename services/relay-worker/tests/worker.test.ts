@@ -157,6 +157,11 @@ class Peer {
     });
   }
 
+  /** Current WebSocket readyState (CONNECTING=0, OPEN=1, CLOSING=2, CLOSED=3). */
+  get readyState(): number {
+    return this.socket.readyState;
+  }
+
   /** A clean close: the peer chose to leave. */
   leave(): Promise<number> {
     this.socket.close(1000, "done");
@@ -311,11 +316,37 @@ describe("a room's limits", () => {
     for (let i = 1; i < MAX_SOCKETS_PER_ROOM; i++) {
       idle.push(await Peer.open("/r/IDLE"));
     }
+    // One unjoined socket exchanges a non-join frame (still unjoined) so we can
+    // assert the exact 1008 close code even on Linux workerd, where hibernated
+    // sockets that never received a client message finish `webSocketClose` on
+    // the server (readyState=3) without sending TCP FIN, leaving clients in
+    // CLOSING (readyState=2).
+    idle[0]!.send({ type: "DATA", data: "not-joined" });
+    expect(await idle[0]!.next()).toMatchObject({
+      type: "ERROR",
+      code: "NOT_IN_ROOM",
+    });
+
     // Full, and none of them has joined. Once they have sat past the timeout,
     // the next arrival sweeps them out and gets in.
     await Bun.sleep(UNJOINED_TIMEOUT_MS + 500);
     const { peer: phone } = await join_("IDLE");
-    for (const peer of idle) expect(await peer.closed).toBe(1008);
+    expect(await idle[0]!.closed).toBe(1008);
+
+    // Every silent unjoined socket must also have received the server's close
+    // frame (leaving WebSocket.OPEN). Wait briefly for the close frame to
+    // arrive, then terminate any socket left in CLOSING by Linux workerd.
+    const deadline = Date.now() + 2_000;
+    for (const peer of idle.slice(1)) {
+      while (peer.readyState === WebSocket.OPEN && Date.now() < deadline) {
+        await Bun.sleep(10);
+      }
+      expect(peer.readyState).toBeGreaterThanOrEqual(WebSocket.CLOSING);
+      if (peer.readyState !== WebSocket.CLOSED) {
+        peer.drop();
+        await peer.closed;
+      }
+    }
 
     // The display, which did create the room, was left alone.
     display.send({ type: "DATA", data: "still here" });
