@@ -13,14 +13,15 @@ import {
   renderHook,
   waitFor,
 } from "@testing-library/react";
-import { MessageTypes, type IGameState } from "@couch-kit/core";
+import { ErrorCodes, MessageTypes, type IGameState } from "@couch-kit/core";
 
 // Loaded after the native mocks are registered.
 const { GameHostProvider, useGameHost } = await import("../src/provider");
 type GameHostConfig<
   S extends IGameState,
   A extends { type: string },
-> = import("../src/provider").GameHostConfig<S, A>;
+  V = unknown,
+> = import("../src/provider").GameHostConfig<S, A, V>;
 
 interface CounterState extends IGameState {
   count: number;
@@ -463,6 +464,105 @@ describe("useGameHost", () => {
     const before = host().dispatch;
     act(() => host().dispatch({ type: "INC" }));
     expect(host().dispatch).toBe(before);
+    await settle();
+  });
+
+  test("kickPlayer evicts a connected player, closes their socket, and fires onPlayerLeft once", async () => {
+    const onPlayerLeft = mock(() => {});
+    const { host } = renderHost(baseConfig({ onPlayerLeft }));
+    const server = await listeningServer();
+    const { ws, playerId } = await join(server, SECRET, "Ana");
+
+    let kicked = false;
+    act(() => {
+      kicked = host().kickPlayer(playerId, "Removed by host");
+    });
+
+    expect(kicked).toBe(true);
+    expect(host().state.players[playerId]).toBeUndefined();
+    expect(ws.messages().at(-1)).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.KICKED,
+        message: "Removed by host",
+      },
+    });
+    await waitFor(() =>
+      expect(ws.closeCalls).toEqual([
+        { code: 1000, reason: "Removed by host" },
+      ]),
+    );
+    expect(onPlayerLeft).toHaveBeenCalledTimes(1);
+    expect(onPlayerLeft).toHaveBeenCalledWith(playerId);
+
+    // Late close from the native socket does not double-fire onPlayerLeft.
+    act(() => ws.disconnect());
+    expect(onPlayerLeft).toHaveBeenCalledTimes(1);
+    expect(host().kickPlayer(playerId)).toBe(false);
+  });
+
+  test("kickPlayer keeps a stable identity across renders", async () => {
+    const { host } = renderHost();
+    const before = host().kickPlayer;
+    act(() => host().dispatch({ type: "INC" }));
+    expect(host().kickPlayer).toBe(before);
+    await settle();
+  });
+
+  test("canJoin refuses disallowed players with JOIN_REJECTED", async () => {
+    renderHost(
+      baseConfig({
+        canJoin: () => ({ reject: "Room is locked" }),
+      }),
+    );
+    const server = await listeningServer();
+    const ws = server.connect();
+
+    await act(async () => {
+      ws.receiveJson({
+        type: MessageTypes.JOIN,
+        payload: { name: "Ana", secret: SECRET },
+      });
+    });
+
+    await waitFor(() => expect(ws.messageTypes()).toEqual(["ERROR"]));
+    expect(ws.messages()[0]).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.JOIN_REJECTED,
+        message: "Room is locked",
+      },
+    });
+  });
+
+  test("supports typed project view parameter on GameHostConfig and GameHostProvider", async () => {
+    interface CounterView {
+      count: number;
+      me: string;
+    }
+    const config: GameHostConfig<CounterState, CounterAction, CounterView> = {
+      initialState,
+      reducer,
+      staticDir: "/data/www",
+      stateThrottleMs: 0,
+      project: (state, playerId): CounterView => ({
+        count: state.count,
+        me: playerId,
+      }),
+    };
+
+    render(
+      <GameHostProvider config={config}>
+        <span>projected host</span>
+      </GameHostProvider>,
+    );
+    const server = await listeningServer();
+    const { playerId, welcome } = await join(server);
+
+    expect((welcome.payload as { state: CounterView }).state).toEqual({
+      count: 0,
+      me: playerId,
+    });
     await settle();
   });
 });

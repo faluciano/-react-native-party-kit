@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ErrorCodes,
   InternalActionTypes,
   MessageTypes,
   generateId,
@@ -11,6 +12,7 @@ import {
   type AddressedMessage,
   type GameHostRuntimeConfig,
   type GameRuntimeTransport,
+  type JoinContext,
 } from "../src/runtime";
 
 interface ScoreState extends IGameState {
@@ -49,6 +51,8 @@ class FakeTransport implements GameRuntimeTransport {
   readonly sent = new Map<string, HostMessage[]>();
   readonly broadcasts: HostMessage[] = [];
   readonly recipients: string[][] = [];
+  readonly disconnects: { connectionId: string; reason?: string }[] = [];
+  onDisconnect?: (connectionId: string, reason?: string) => void;
 
   send(connectionId: string, message: HostMessage): void {
     const messages = this.sent.get(connectionId) ?? [];
@@ -59,6 +63,11 @@ class FakeTransport implements GameRuntimeTransport {
   broadcast(message: HostMessage, recipients: ReadonlySet<string>): void {
     this.broadcasts.push(message);
     this.recipients.push([...recipients]);
+  }
+
+  disconnect(connectionId: string, reason?: string): void {
+    this.disconnects.push({ connectionId, reason });
+    this.onDisconnect?.(connectionId, reason);
   }
 
   lastSent(connectionId: string): HostMessage | undefined {
@@ -1684,5 +1693,415 @@ describe("GameHostRuntime stop and restart", () => {
     runtime.stop();
     expect(left).toEqual(Object.keys(runtime.getState().players));
     expect(left).toHaveLength(1);
+  });
+});
+
+describe("GameHostRuntime canJoin room admission", () => {
+  test("admits a player when canJoin returns true and passes sanitized JoinContext", async () => {
+    const seen: JoinContext[] = [];
+    const { runtime, transport } = createRuntime({
+      canJoin: (_state, info) => {
+        seen.push(info);
+        return true;
+      },
+    });
+
+    runtime.handleConnection("c1");
+    await runtime.handleMessage("c1", {
+      type: MessageTypes.JOIN,
+      payload: {
+        name: "  Alice  ",
+        avatar: "cat",
+        secret: generateId(),
+      },
+    });
+
+    const welcome = transport.lastSent("c1");
+    expect(welcome?.type).toBe(MessageTypes.WELCOME);
+    if (welcome?.type !== MessageTypes.WELCOME) return;
+    expect(seen).toEqual([
+      {
+        playerId: welcome.payload.playerId,
+        name: "Alice",
+        avatar: "cat",
+        isReconnect: false,
+      },
+    ]);
+    expect(runtime.getState().players[welcome.payload.playerId]?.name).toBe(
+      "Alice",
+    );
+    runtime.stop();
+  });
+
+  test("rejects new players with JOIN_REJECTED without mutating state or registering session", async () => {
+    const joined: string[] = [];
+    let locked = true;
+    const { runtime, transport } = createRuntime({
+      canJoin: () => (locked ? { reject: "Game already in progress" } : true),
+      onPlayerJoined: (id) => joined.push(id),
+    });
+
+    const secret = generateId();
+    runtime.handleConnection("c1");
+    await runtime.handleMessage("c1", {
+      type: MessageTypes.JOIN,
+      payload: { name: "Latecomer", secret },
+    });
+
+    expect(transport.lastSent("c1")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.JOIN_REJECTED,
+        message: "Game already in progress",
+      },
+    });
+    expect(runtime.getState().players).toEqual({});
+    expect(joined).toEqual([]);
+
+    // The refused connection can still retry once the room reopens.
+    locked = false;
+    await runtime.handleMessage("c1", {
+      type: MessageTypes.JOIN,
+      payload: { name: "Latecomer", secret },
+    });
+    expect(transport.lastSent("c1")?.type).toBe(MessageTypes.WELCOME);
+    expect(Object.keys(runtime.getState().players)).toHaveLength(1);
+    runtime.stop();
+  });
+
+  test("allows returning players while blocking late joiners via isReconnect", async () => {
+    const seen: boolean[] = [];
+    const { runtime, transport } = createRuntime({
+      initialState: { status: "lobby", players: {}, scores: {} },
+      reducer: (state, action) => {
+        if (action.type === "RESET") {
+          return { ...state, status: "playing" };
+        }
+        return reducer(state, action);
+      },
+      canJoin: (state, info) => {
+        seen.push(info.isReconnect);
+        if (!info.isReconnect && state.status !== "lobby") {
+          return { reject: "Game already started" };
+        }
+        return true;
+      },
+    });
+
+    const aliceSecret = await joinPlayer(runtime, "c1");
+    runtime.dispatch({ type: "RESET" }); // transitions to "playing"
+
+    // New player is refused.
+    await joinPlayer(runtime, "c2");
+    expect(transport.lastSent("c2")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.JOIN_REJECTED,
+        message: "Game already started",
+      },
+    });
+
+    // Returning player disconnects and reconnects cleanly.
+    runtime.handleDisconnect("c1");
+    await joinPlayer(runtime, "c3", aliceSecret);
+    expect(transport.lastSent("c3")?.type).toBe(MessageTypes.RECONNECTED);
+    expect(seen).toEqual([false, false, true]);
+    runtime.stop();
+  });
+
+  test("can reject a reconnect without disturbing the player's existing seat", async () => {
+    const { runtime, transport } = createRuntime({
+      canJoin: (_state, info) =>
+        info.isReconnect ? { reject: "Rejoins disabled" } : true,
+    });
+
+    const secret = await joinPlayer(runtime, "c1");
+    const [playerId] = Object.keys(runtime.getState().players);
+    runtime.handleDisconnect("c1");
+
+    await joinPlayer(runtime, "c2", secret);
+
+    expect(transport.lastSent("c2")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.JOIN_REJECTED,
+        message: "Rejoins disabled",
+      },
+    });
+    expect(runtime.getState().players[playerId!]?.connected).toBe(false);
+    runtime.stop();
+  });
+
+  test("fails closed when canJoin throws or returns a non-true invalid value", async () => {
+    const errors: Error[] = [];
+    let mode: "throw" | "false" | "null" = "throw";
+    const { runtime, transport } = createRuntime({
+      onError: (error) => errors.push(error),
+      canJoin: () => {
+        if (mode === "throw") throw new Error("admission boom");
+        if (mode === "false") {
+          return false as unknown as true;
+        }
+        return null as unknown as true;
+      },
+    });
+
+    for (const [index, nextMode] of (
+      ["throw", "false", "null"] as const
+    ).entries()) {
+      mode = nextMode;
+      const conn = `c-${index}`;
+      await joinPlayer(runtime, conn);
+      expect(transport.lastSent(conn)).toEqual({
+        type: MessageTypes.ERROR,
+        payload: {
+          code: ErrorCodes.JOIN_REJECTED,
+          message: "Join rejected",
+        },
+      });
+    }
+
+    expect(runtime.getState().players).toEqual({});
+    expect(errors).toHaveLength(3);
+    expect(errors[0]?.message).toContain("admission boom");
+    expect(errors[1]?.message).toContain(
+      "returned neither true nor { reject }",
+    );
+    runtime.stop();
+  });
+
+  test("enforces maxPlayers before running canJoin for new players", async () => {
+    let canJoinCalls = 0;
+    const { runtime, transport } = createRuntime({
+      maxPlayers: 1,
+      canJoin: () => {
+        canJoinCalls++;
+        return true;
+      },
+    });
+
+    await joinPlayer(runtime, "c1");
+    await joinPlayer(runtime, "c2");
+
+    expect(transport.lastSent("c2")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.ROOM_FULL,
+        message: "This game is full",
+      },
+    });
+    expect(canJoinCalls).toBe(1);
+    runtime.stop();
+  });
+});
+
+describe("GameHostRuntime kickPlayer", () => {
+  test("returns false for an unknown player", () => {
+    const { runtime } = createRuntime();
+    expect(runtime.kickPlayer("missing-player")).toBe(false);
+  });
+
+  test("evicts a connected player, sends KICKED, disconnects, and notifies onPlayerLeft once", async () => {
+    const left: string[] = [];
+    const actions: string[] = [];
+    const { runtime, transport } = createRuntime({
+      onPlayerLeft: (id) => left.push(id),
+    });
+    runtime.subscribeActions((action) => actions.push(action.type));
+
+    await joinPlayer(runtime, "c1");
+    await joinPlayer(runtime, "c2");
+    const welcome1 = transport.sent.get("c1")?.[0];
+    if (welcome1?.type !== MessageTypes.WELCOME) {
+      throw new Error("Expected WELCOME");
+    }
+    const aliceId = welcome1.payload.playerId;
+    await flushBroadcast();
+
+    const kicked = runtime.kickPlayer(aliceId, "AFK");
+    expect(kicked).toBe(true);
+    expect(runtime.getState().players[aliceId]).toBeUndefined();
+    expect(transport.lastSent("c1")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.KICKED,
+        message: "AFK",
+      },
+    });
+    expect(transport.disconnects).toEqual([
+      { connectionId: "c1", reason: "AFK" },
+    ]);
+    expect(left).toEqual([aliceId]);
+    expect(actions).toContain(InternalActionTypes.PLAYER_REMOVED);
+
+    // Broadcast for removal only reaches the remaining player, not c1.
+    await flushBroadcast();
+    expect(transport.recipients.at(-1)).toEqual(["c2"]);
+
+    // Actions arriving before socket close are refused with NOT_JOINED.
+    await runtime.handleMessage("c1", {
+      type: MessageTypes.ACTION,
+      payload: { type: "INCREMENT", payload: 5 },
+    });
+    expect(transport.lastSent("c1")).toMatchObject({
+      type: MessageTypes.ERROR,
+      payload: { code: ErrorCodes.NOT_JOINED },
+    });
+
+    // Subsequent socket close does not double-fire onPlayerLeft or __PLAYER_LEFT__.
+    const actionsBeforeClose = [...actions];
+    runtime.handleDisconnect("c1");
+    expect(left).toEqual([aliceId]);
+    expect(actions).toEqual(actionsBeforeClose);
+
+    // Kicking again returns false.
+    expect(runtime.kickPlayer(aliceId)).toBe(false);
+    runtime.stop();
+  });
+
+  test("uses default KICKED message when no reason is provided and avoids double onPlayerLeft on sync disconnect", async () => {
+    const left: string[] = [];
+    const transport = new FakeTransport();
+    const { runtime } = createRuntime(
+      { onPlayerLeft: (id) => left.push(id) },
+      transport,
+    );
+    transport.onDisconnect = (connectionId) => {
+      runtime.handleDisconnect(connectionId);
+    };
+
+    await joinPlayer(runtime, "c1");
+    const [playerId] = Object.keys(runtime.getState().players);
+
+    expect(runtime.kickPlayer(playerId!)).toBe(true);
+    expect(transport.lastSent("c1")).toEqual({
+      type: MessageTypes.ERROR,
+      payload: {
+        code: ErrorCodes.KICKED,
+        message: "Removed from the game",
+      },
+    });
+    expect(left).toEqual([playerId!]);
+    runtime.stop();
+  });
+
+  test("evicts a disconnected player awaiting timeout without double-firing onPlayerLeft", async () => {
+    const left: string[] = [];
+    const { runtime, transport } = createRuntime({
+      disconnectTimeout: 30,
+      onPlayerLeft: (id) => left.push(id),
+    });
+
+    await joinPlayer(runtime, "c1");
+    const [playerId] = Object.keys(runtime.getState().players);
+    runtime.handleDisconnect("c1");
+    expect(left).toEqual([playerId!]);
+    expect(runtime.getState().players[playerId!]?.connected).toBe(false);
+
+    const kicked = runtime.kickPlayer(playerId!, "Timed out early");
+    expect(kicked).toBe(true);
+    expect(runtime.getState().players[playerId!]).toBeUndefined();
+    expect(left).toEqual([playerId!]);
+    expect(transport.disconnects).toEqual([]);
+
+    // Waiting past disconnectTimeout does not cause errors or duplicate removals.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(runtime.getState().players).toEqual({});
+    runtime.stop();
+  });
+
+  test("evicts an orphaned player after stop() and removes it from orphanedPlayers", async () => {
+    const { runtime, transport } = createRuntime({ disconnectTimeout: 20 });
+    await joinPlayer(runtime, "c1");
+    await joinPlayer(runtime, "c2");
+    const [firstId, secondId] = Object.keys(runtime.getState().players);
+
+    runtime.stop();
+    expect(runtime.kickPlayer(firstId!)).toBe(true);
+    expect(runtime.getState().players[firstId!]).toBeUndefined();
+    expect(runtime.getState().players[secondId!]).toBeDefined();
+
+    // Reattaching transport still removes the remaining orphan cleanly.
+    runtime.setTransport(transport);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(runtime.getState().players).toEqual({});
+    runtime.stop();
+  });
+
+  test("a kicked player can rejoin later as a new player subject to canJoin", async () => {
+    const seenReconnects: boolean[] = [];
+    const { runtime, transport } = createRuntime({
+      canJoin: (_state, info) => {
+        seenReconnects.push(info.isReconnect);
+        return true;
+      },
+    });
+
+    const secret = await joinPlayer(runtime, "c1");
+    const [playerId] = Object.keys(runtime.getState().players);
+    runtime.kickPlayer(playerId!, "Removed");
+    runtime.handleDisconnect("c1");
+
+    await joinPlayer(runtime, "c2", secret);
+    expect(transport.lastSent("c2")?.type).toBe(MessageTypes.WELCOME);
+    expect(seenReconnects).toEqual([false, false]);
+    expect(runtime.getState().players[playerId!]?.connected).toBe(true);
+    runtime.stop();
+  });
+});
+
+describe("GameHostRuntime typed project view", () => {
+  interface SecretState extends IGameState {
+    secretWord: string;
+    round: number;
+  }
+  interface PlayerView {
+    round: number;
+    viewer: string;
+  }
+  type SecretAction = { type: "NEXT_ROUND" };
+
+  test("preserves explicit view type V on GameHostRuntimeConfig and GameHostRuntime", async () => {
+    const transport = new FakeTransport();
+    const config: GameHostRuntimeConfig<SecretState, SecretAction, PlayerView> =
+      {
+        initialState: {
+          status: "playing",
+          players: {},
+          secretWord: "banana",
+          round: 1,
+        },
+        reducer: (state, action) =>
+          action.type === "NEXT_ROUND"
+            ? { ...state, round: state.round + 1 }
+            : state,
+        stateThrottleMs: 0,
+        project: (state, playerId): PlayerView => ({
+          round: state.round,
+          viewer: playerId,
+        }),
+      };
+
+    const runtime = new GameHostRuntime<SecretState, SecretAction, PlayerView>(
+      config,
+      transport,
+    );
+
+    runtime.handleConnection("c1");
+    await runtime.handleMessage("c1", {
+      type: MessageTypes.JOIN,
+      payload: { name: "Alice", secret: generateId() },
+    });
+
+    const welcome = transport.lastSent("c1");
+    expect(welcome?.type).toBe(MessageTypes.WELCOME);
+    if (welcome?.type !== MessageTypes.WELCOME) return;
+    const view = welcome.payload.state as PlayerView;
+    expect(view).toEqual({
+      round: 1,
+      viewer: welcome.payload.playerId,
+    });
+    expect(JSON.stringify(view)).not.toContain("banana");
+    runtime.stop();
   });
 });

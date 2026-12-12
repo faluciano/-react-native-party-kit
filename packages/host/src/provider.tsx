@@ -16,16 +16,21 @@ import {
 } from "@couch-kit/core";
 import {
   GameHostRuntime,
+  type CanJoin,
   type GameHostRuntimeConfig,
+  type JoinContext,
   type RuntimeActionListener,
 } from "@couch-kit/runtime";
 import { useStaticServer } from "./server";
 import { GameWebSocketServer } from "./websocket";
 
+export type { CanJoin, JoinContext };
+
 export interface GameHostConfig<
   S extends IGameState,
   A extends IAction,
-> extends GameHostRuntimeConfig<S, A> {
+  V = unknown,
+> extends GameHostRuntimeConfig<S, A, V> {
   port?: number;
   wsPort?: number;
   devMode?: boolean;
@@ -49,6 +54,12 @@ export interface GameHostConfig<
 interface GameHostContextValue<S extends IGameState, A extends IAction> {
   state: S;
   dispatch: (action: A) => void;
+  /**
+   * Removes a player from the game immediately, notifying their active
+   * connection with `KICKED` and closing it. Returns `false` if the player is
+   * not in `state.players`.
+   */
+  kickPlayer: (playerId: string, reason?: string) => boolean;
   serverUrl: string | null;
   /** Why the controller (static file) server failed to start, if it did. */
   serverError: Error | null;
@@ -79,14 +90,18 @@ const GameHostContext = createContext<GameHostContextValue<any, any> | null>(
  * The runtime owns canonical state and protocol behavior. This provider starts
  * the native static/WebSocket servers and exposes runtime state through React.
  */
-export function GameHostProvider<S extends IGameState, A extends IAction>({
+export function GameHostProvider<
+  S extends IGameState,
+  A extends IAction,
+  V = unknown,
+>({
   children,
   config,
 }: {
   children: React.ReactNode;
-  config: GameHostConfig<S, A>;
+  config: GameHostConfig<S, A, V>;
 }) {
-  const runtimeRef = useRef<GameHostRuntime<S, A> | null>(null);
+  const runtimeRef = useRef<GameHostRuntime<S, A, V> | null>(null);
   if (!runtimeRef.current) {
     runtimeRef.current = new GameHostRuntime(config);
   }
@@ -174,6 +189,9 @@ export function GameHostProvider<S extends IGameState, A extends IAction>({
           broadcast: (message, recipients) => {
             server.multicast(recipients, message);
           },
+          disconnect: (connectionId, reason) => {
+            server.disconnect(connectionId, reason);
+          },
         });
 
         // A failed start was already reported through the `error` event.
@@ -222,6 +240,7 @@ export function GameHostProvider<S extends IGameState, A extends IAction>({
     () => ({
       state,
       dispatch,
+      kickPlayer: runtime.kickPlayer,
       serverUrl,
       serverError,
       wsError,

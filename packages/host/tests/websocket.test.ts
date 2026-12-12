@@ -176,6 +176,40 @@ describe("GameWebSocketServer connections", () => {
       "WebSocket error: connection reset",
     ]);
   });
+
+  test("disconnect closes the targeted client with code 1000 and reason", async () => {
+    const { server, events, native } = await startServer();
+    const a = native.connect();
+    const b = native.connect();
+    const [idA, idB] = events.connection;
+
+    server.disconnect(idA!, "Removed for inactivity");
+    server.disconnect(idB!);
+    await flush();
+
+    expect(a.closeCalls).toEqual([
+      { code: 1000, reason: "Removed for inactivity" },
+    ]);
+    expect(b.closeCalls).toEqual([
+      { code: 1000, reason: "Disconnected by host" },
+    ]);
+    expect(server.clientCount).toBe(0);
+  });
+
+  test("disconnect ignores unknown socket ids and swallows close errors", async () => {
+    const { server, events, native } = await startServer();
+    const ws = native.connect();
+    ws.closeError = new Error("already closed");
+    const [id] = events.connection;
+
+    server.disconnect("nonexistent");
+    server.disconnect(id!, "Kicked");
+    await flush();
+
+    expect(ws.closeCalls).toEqual([{ code: 1000, reason: "Kicked" }]);
+    expect(server.clientCount).toBe(0);
+    expect(events.error).toHaveLength(0);
+  });
 });
 
 describe("GameWebSocketServer inbound frames", () => {
