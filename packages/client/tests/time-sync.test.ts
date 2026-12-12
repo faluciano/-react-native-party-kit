@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_SYNC_INTERVAL, MAX_SYNC_INTERVAL } from "@couch-kit/core";
 import {
+  TIME_SYNC_SAMPLE_WINDOW,
+  TimeSyncTracker,
   bestTimeSyncSample,
   calculateTimeSync,
   nextSyncInterval,
+  type TimeSyncState,
 } from "../src/time-sync";
+import { TransportReadyState, type ClientTransport } from "../src/transport";
 
 describe("Time Synchronization", () => {
   test("calculateTimeSync should determine correct offset", () => {
@@ -96,5 +100,94 @@ describe("bestTimeSyncSample", () => {
         { offset: 140, rtt: 200 },
       ]),
     ).toEqual({ offset: 100, rtt: 6 });
+  });
+});
+
+describe("TimeSyncTracker", () => {
+  function makeTransport(readyState: number = TransportReadyState.OPEN) {
+    const sent: {
+      type: string;
+      payload: { id: string; timestamp: number };
+    }[] = [];
+    const transport: ClientTransport & { throwOnSend?: boolean } = {
+      readyState,
+      send(data: string) {
+        if (transport.throwOnSend) throw new Error("closed");
+        sent.push(JSON.parse(data));
+      },
+      close() {},
+    };
+    return { transport, sent };
+  }
+
+  test("sends initial PING on attach, updates offset/rtt on PONG, and ignores unknown ids", () => {
+    const changes: TimeSyncState[] = [];
+    const tracker = new TimeSyncTracker((s) => changes.push(s));
+    const { transport, sent } = makeTransport();
+
+    tracker.attach(transport);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].type).toBe("PING");
+
+    // Re-attaching the same transport is a no-op.
+    tracker.attach(transport);
+    expect(sent).toHaveLength(1);
+
+    // Unknown PONG id is ignored.
+    tracker.handlePong({
+      id: "unknown",
+      origTimestamp: 0,
+      serverTime: Date.now(),
+    });
+    expect(changes).toHaveLength(0);
+
+    // Matching PONG updates offset and rtt.
+    const { id, timestamp } = sent[0].payload;
+    tracker.handlePong({
+      id,
+      origTimestamp: timestamp,
+      serverTime: Date.now() + 2_000,
+    });
+    expect(changes).toHaveLength(1);
+    expect(tracker.clockOffset).toBeGreaterThan(1_900);
+    expect(tracker.getServerTime() - Date.now()).toBeGreaterThan(1_900);
+
+    // seedServerTime does not override once a real PONG sample exists.
+    tracker.seedServerTime(Date.now() - 50_000);
+    expect(tracker.clockOffset).toBeGreaterThan(1_900);
+
+    tracker.detach();
+  });
+
+  test("seedServerTime works before any PONG and detach discards pending pings", () => {
+    const tracker = new TimeSyncTracker();
+    tracker.seedServerTime(Date.now() + 10_000);
+    expect(tracker.clockOffset).toBeGreaterThan(9_900);
+
+    // Non-open transport is not attached.
+    const closed = makeTransport(TransportReadyState.CONNECTING);
+    tracker.attach(closed.transport);
+    expect(closed.sent).toHaveLength(0);
+
+    // Detach clears pending pings so late PONGs are ignored.
+    const open = makeTransport(TransportReadyState.OPEN);
+    tracker.attach(open.transport);
+    const ping = open.sent[0].payload;
+    tracker.detach();
+    tracker.handlePong({
+      id: ping.id,
+      origTimestamp: ping.timestamp,
+      serverTime: Date.now() - 10_000,
+    });
+    expect(tracker.clockOffset).toBeGreaterThan(9_900);
+    expect(TIME_SYNC_SAMPLE_WINDOW).toBe(8);
+  });
+
+  test("handles transport.send throwing without crashing", () => {
+    const tracker = new TimeSyncTracker();
+    const { transport } = makeTransport(TransportReadyState.OPEN);
+    transport.throwOnSend = true;
+    expect(() => tracker.attach(transport)).not.toThrow();
+    tracker.detach();
   });
 });

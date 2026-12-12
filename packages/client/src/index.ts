@@ -1,4 +1,5 @@
-export * from "./client";
+export * from "./game-client";
+export { useGameClient, type UseGameClientResult } from "./client";
 export * from "./connection";
 export * from "./transport";
 export * from "./relay-protocol";

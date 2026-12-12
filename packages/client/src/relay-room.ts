@@ -8,7 +8,9 @@
  */
 
 import { useCallback, useState } from "react";
-import { RelayErrorCodes } from "./relay-protocol";
+import { normalizeRoomCode } from "./relay-room-core";
+
+export { normalizeRoomCode, describeRelayError } from "./relay-room-core";
 
 /** Query parameter carrying the room code, as produced by display QR codes. */
 const ROOM_PARAM = "room";
@@ -20,14 +22,6 @@ export interface UseRelayRoomResult {
   readonly setRoomId: (code: string) => void;
   /** Forget the current room and return to the entry screen. */
   readonly clearRoomId: () => void;
-}
-
-/**
- * Canonical room code: upper-cased and stripped of spacing or punctuation that
- * people add when copying a code off a TV ("ab 12" and "AB-12" are `AB12`).
- */
-export function normalizeRoomCode(input: string): string {
-  return input.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
 }
 
 function roomFromLocation(): string | null {
@@ -79,33 +73,4 @@ export function useRelayRoom(): UseRelayRoomResult {
   }, [syncUrl]);
 
   return { roomId, setRoomId, clearRoomId };
-}
-
-/**
- * Human-readable explanation for a relay failure, or `null` if the reason is
- * unknown (an ordinary network drop, say, which the client will retry).
- *
- * Pass `disconnectReason` from `useGameClient`.
- */
-export function describeRelayError(reason: string | null): string | null {
-  switch (reason) {
-    case RelayErrorCodes.ROOM_NOT_FOUND:
-      return "That room isn't open. Check the code on the screen.";
-    case RelayErrorCodes.ROOM_FULL:
-      return "That room is full.";
-    case RelayErrorCodes.HOST_LEFT:
-      return "The host screen closed, so this game has ended.";
-    case RelayErrorCodes.RATE_LIMITED:
-      return "Too many messages, so the relay disconnected. Rejoin to keep playing.";
-    case RelayErrorCodes.ROOM_EXISTS:
-      return "That room is already hosted by another screen.";
-    case RelayErrorCodes.SERVER_BUSY:
-      return "The relay is busy. Try again in a moment.";
-    case RelayErrorCodes.MESSAGE_TOO_LARGE:
-    case RelayErrorCodes.MALFORMED:
-    case RelayErrorCodes.NOT_IN_ROOM:
-      return "The connection was rejected. Try rejoining.";
-    default:
-      return null;
-  }
 }
