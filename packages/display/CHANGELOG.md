@@ -1,5 +1,21 @@
 # @couch-kit/display
 
+## [0.9.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/display@0.8.0...@couch-kit/display@0.9.0) (2026-12-12)
+
+
+### Features
+
+* **display:** add React hook and provider at @couch-kit/display/react ([#269](https://github.com/faluciano/react-native-couch-kit/issues/269)) ([b187724](https://github.com/faluciano/react-native-couch-kit/commit/b1877242272c7e2ba8bcfac7ac16b2b4c7a59063))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @couch-kit/client bumped to 0.24.0
+    * @couch-kit/core bumped to 0.13.0
+    * @couch-kit/runtime bumped to 0.14.0
+
 ## 0.8.0
 
 ### Minor Changes

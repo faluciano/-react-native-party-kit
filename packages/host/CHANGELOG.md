@@ -1,5 +1,20 @@
 # @couch-kit/host
 
+## [2.5.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/host@2.4.0...@couch-kit/host@2.5.0) (2026-12-12)
+
+
+### Features
+
+* **runtime,host:** add canJoin room admission, kickPlayer, and typed project views ([#268](https://github.com/faluciano/react-native-couch-kit/issues/268)) ([5bac84c](https://github.com/faluciano/react-native-couch-kit/commit/5bac84c590679c300aed86e64ff1387aa6ad1788))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @couch-kit/core bumped to 0.13.0
+    * @couch-kit/runtime bumped to 0.14.0
+
 ## 2.4.0
 
 ### Minor Changes

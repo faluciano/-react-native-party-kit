@@ -1,5 +1,19 @@
 # @couch-kit/client
 
+## [0.24.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/client@0.23.0...@couch-kit/client@0.24.0) (2026-12-12)
+
+
+### Features
+
+* **client:** extract framework-agnostic GameClient core and relax projected view typing ([#271](https://github.com/faluciano/react-native-couch-kit/issues/271)) ([3e68940](https://github.com/faluciano/react-native-couch-kit/commit/3e6894074c8f9d3bba56cc15f77e3a57134ece06))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @couch-kit/core bumped to 0.13.0
+
 ## 0.23.0
 
 ### Minor Changes

@@ -1,5 +1,19 @@
 # @couch-kit/cli
 
+## [0.7.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/cli@0.6.0...@couch-kit/cli@0.7.0) (2026-12-12)
+
+
+### Features
+
+* **cli:** add terminal QR in dev, relay mode in simulate, and relay starter template in init ([#270](https://github.com/faluciano/react-native-couch-kit/issues/270)) ([84fe4f2](https://github.com/faluciano/react-native-couch-kit/commit/84fe4f2f2d2183cc09747d1bdbd1b32de4a2ef7f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @couch-kit/core bumped to 0.13.0
+
 ## 0.6.0
 
 ### Minor Changes

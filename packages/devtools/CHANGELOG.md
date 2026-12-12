@@ -1,5 +1,16 @@
 # @couch-kit/devtools
 
+## [3.1.1](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/devtools@3.1.0...@couch-kit/devtools@3.1.1) (2026-12-12)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @couch-kit/client bumped to 0.24.0
+  * peerDependencies
+    * @couch-kit/client bumped from >=0.9.0 <1.0.0 to >=0.24.0
+
 ## 3.1.0
 
 ### Minor Changes
