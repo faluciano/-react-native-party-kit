@@ -41,7 +41,9 @@ describe("init command", () => {
     restore = [() => logSpy.mockRestore(), () => errSpy.mockRestore()];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    const { initCommand } = await import("../src/commands/init");
+    initCommand.setOptionValue("template", "controller");
     restore.forEach((fn) => fn());
     process.chdir(originalCwd);
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -265,5 +267,115 @@ describe("init command", () => {
       "utf-8",
     );
     expect(env).toContain("VITE_DEV_WS_URL?: string");
+  });
+
+  test("scaffolds a browser-first relay starter with Display + Controller when --template relay is passed", async () => {
+    const { initCommand } = await import("../src/commands/init");
+    await initCommand.parseAsync(["my-relay-game", "--template", "relay"], {
+      from: "user",
+    });
+
+    const projectDir = path.join(tmpDir, "my-relay-game");
+    const expectedFiles = [
+      "package.json",
+      "tsconfig.json",
+      "tsconfig.node.json",
+      "vite.config.ts",
+      "index.html",
+      ".gitignore",
+      ".env.example",
+      "src/main.tsx",
+      "src/App.tsx",
+      "src/DisplayView.tsx",
+      "src/ControllerView.tsx",
+      "src/vite-env.d.ts",
+      "src/index.css",
+      "src/reducer.ts",
+    ];
+    for (const file of expectedFiles) {
+      expect(
+        fs.existsSync(path.join(projectDir, file)),
+        `expected ${file} to be scaffolded for relay template`,
+      ).toBe(true);
+    }
+
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(projectDir, "package.json"), "utf-8"),
+    );
+    expect(pkg.name).toBe("my-relay-game");
+    expect(pkg.dependencies["@couch-kit/client"]).toBe("latest");
+    expect(pkg.dependencies["@couch-kit/core"]).toBe("latest");
+    expect(pkg.dependencies["@couch-kit/display"]).toBe("latest");
+    expect(pkg.dependencies["@couch-kit/runtime"]).toBe("latest");
+
+    // Verify every @couch-kit/* import across src/ is declared in package.json.
+    const imported = new Set<string>();
+    for (const file of fs.readdirSync(path.join(projectDir, "src"))) {
+      const source = fs.readFileSync(
+        path.join(projectDir, "src", file),
+        "utf-8",
+      );
+      for (const match of source.matchAll(/from ["'](@couch-kit\/[\w-]+)["']/g))
+        imported.add(match[1]!);
+    }
+    expect([...imported].sort()).toEqual([
+      "@couch-kit/client",
+      "@couch-kit/core",
+      "@couch-kit/display",
+    ]);
+    for (const name of imported) {
+      expect(pkg.dependencies).toHaveProperty([name]);
+    }
+
+    const displayView = fs.readFileSync(
+      path.join(projectDir, "src", "DisplayView.tsx"),
+      "utf-8",
+    );
+    expect(displayView).toContain("RelayDisplayHost");
+    expect(displayView).toContain("?room=");
+    expect(displayView).toContain("from './reducer'");
+
+    const controllerView = fs.readFileSync(
+      path.join(projectDir, "src", "ControllerView.tsx"),
+      "utf-8",
+    );
+    expect(controllerView).toContain("useGameClient");
+    expect(controllerView).toContain("createAutoTransport");
+    expect(controllerView).toContain("from './reducer'");
+
+    const app = fs.readFileSync(
+      path.join(projectDir, "src", "App.tsx"),
+      "utf-8",
+    );
+    expect(app).toContain("DisplayView");
+    expect(app).toContain("ControllerView");
+    expect(app).toContain("mode");
+
+    expect(logs.join("\n")).toContain("VITE_RELAY_URL");
+  });
+
+  test("rejects an unknown --template without creating the target directory", async () => {
+    const exitSpy = spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      throw new ExitError(code);
+    }) as never);
+    restore.push(() => exitSpy.mockRestore());
+
+    const { initCommand } = await import("../src/commands/init");
+
+    let thrown: unknown;
+    try {
+      await initCommand.parseAsync(["bad-game", "--template", "unknown"], {
+        from: "user",
+      });
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect(thrown).toBeInstanceOf(ExitError);
+    expect((thrown as ExitError).code).toBe(1);
+    expect(errors.join("\n")).toContain('Unknown template "unknown"');
+    expect(fs.existsSync(path.join(tmpDir, "bad-game"))).toBe(false);
   });
 });

@@ -50,6 +50,8 @@ export function createProgram(): Command {
     .description("Spawns headless bots to simulate players")
     .option("-n, --count <number>", "Number of bots", "4")
     .option("-u, --url <url>", "WebSocket URL of host", DEFAULT_SIMULATE_URL)
+    .option("--relay <url>", "Relay WebSocket URL (use with --room)")
+    .option("--room <code>", "Room code on the relay server (use with --relay)")
     .option("-i, --interval <ms>", "Action interval in ms", "1000")
     .option("-a, --action <type>", "Action type bots send", "RANDOM_ACTION")
     .option(
@@ -65,11 +67,18 @@ export function createProgram(): Command {
 
   program
     .command("init")
-    .description("Scaffolds a new web controller project")
+    .description("Scaffolds a new web controller or relay starter project")
     .argument("[name]", "Project name", "web-controller")
-    .action(async (name) => {
+    .option(
+      "-t, --template <type>",
+      'Project template ("controller" or "relay")',
+      "controller",
+    )
+    .action(async (name, _options, command) => {
       const { initCommand } = await import("./commands/init");
-      await initCommand.parseAsync([name], { from: "user" });
+      await initCommand.parseAsync([name, ...reconstructArgs(command)], {
+        from: "user",
+      });
     });
 
   program
@@ -98,6 +107,7 @@ export function createProgram(): Command {
     .option("-p, --port <port>", "Port number", "5173")
     .option("--no-host", "Listen on localhost only (default: expose to LAN)")
     .option("--open", "Open browser automatically")
+    .option("--no-qr", "Suppress terminal QR code output")
     .action(async (_options, command) => {
       const { dev } = await import("./commands/dev");
       await dev.parseAsync(reconstructArgs(command), {
