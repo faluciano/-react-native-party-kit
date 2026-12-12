@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "lib": ["ESNext", "DOM"],
     "paths": {
       "@couch-kit/core": ["../core/src"],

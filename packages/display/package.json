@@ -32,6 +32,11 @@
       "types": "./lib/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./lib/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
     }
   },
   "files": [
@@ -43,8 +48,8 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "bun build ./src/index.ts --outdir ./dist --target browser --external @couch-kit/core --external @couch-kit/runtime --external @couch-kit/client && tsc -p tsconfig.build.json && bun run verify-build",
-    "verify-build": "node -e \"if(!require('fs').readFileSync('./dist/index.js','utf8').includes('class RelayDisplayHost'))throw new Error('dist/index.js is missing RelayDisplayHost — empty bundle');\"",
+    "build": "bun -e \"require('fs').rmSync('./dist',{recursive:true,force:true});const r=Bun.spawnSync([process.execPath,'build','./src/index.ts','./src/react.tsx','--outdir','./dist','--target','browser','--splitting','--external','react','--external','@couch-kit/core','--external','@couch-kit/runtime','--external','@couch-kit/client'],{env:{...process.env,NODE_ENV:'production'},stdio:['inherit','inherit','inherit']});process.exit(r.exitCode??1)\" && tsc -p tsconfig.build.json && bun run verify-build",
+    "verify-build": "node -e \"const fs=require('fs');const idx=fs.readFileSync('./dist/index.js','utf8');const react=fs.readFileSync('./dist/react.js','utf8');const chunks=[...idx.matchAll(/(?:from|import)\\s*[\\x22\\x27](\\.\\/[^\\x22\\x27]+)[\\x22\\x27]/g)].map(m=>fs.readFileSync('./dist/'+m[1].slice(2),'utf8'));const root=[idx,...chunks].join('\\n');if(!root.includes('class RelayDisplayHost'))throw new Error('dist/index.js is missing RelayDisplayHost — empty bundle');if(/[\\x22\\x27]react(?:\\/|[\\x22\\x27])/.test(root))throw new Error('dist/index.js must not import react');if(!react.includes('useRelayDisplayHost')||!react.includes('RelayDisplayProvider')||!react.includes('useRelayDisplay'))throw new Error('dist/react.js is missing React exports');if(react.includes('jsx-dev-runtime'))throw new Error('dist/react.js uses react/jsx-dev-runtime — build with NODE_ENV=production');if(!/from\\s*[\\x22\\x27]react[\\x22\\x27]/.test(react))throw new Error('dist/react.js must keep react external');if(!fs.existsSync('./lib/index.d.ts')||!fs.existsSync('./lib/react.d.ts'))throw new Error('missing emitted declaration files');\"",
     "prepublishOnly": "bun run build",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
@@ -56,6 +61,21 @@
     "@couch-kit/runtime": "workspace:*"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.0",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "typescript": "^7.0.0"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

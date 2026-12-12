@@ -142,8 +142,8 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
   private ws!: WebSocket;
   /** Null until the relay confirms the room, when the code is relay-assigned. */
   private assignedRoomId: string | null;
-  private readonly onRoomCode?: (roomCode: string) => void;
-  private readonly onStatusChange?: (status: RelayDisplayStatus) => void;
+  private onRoomCode?: (roomCode: string) => void;
+  private onStatusChange?: (status: RelayDisplayStatus) => void;
   private readonly resumeEnabled: boolean;
   /** Connected phone connection ids (relay peer ids). */
   private readonly peers = new Set<string>();
@@ -238,6 +238,31 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
 
   /** Dispatch a trusted host-display action. */
   dispatch = (action: A): void => this.runtime.dispatch(action);
+
+  /**
+   * Updates callbacks, reducer, projection, authorization, and runtime timing
+   * options without tearing down the relay connection or resetting game state.
+   * Connection coordinates (`url`, `roomId`, `resume`, `reconnect`) and
+   * `initialState` are only read by the constructor and are ignored here.
+   */
+  updateConfig(options: RelayDisplayHostOptions<S, A>): void {
+    const {
+      url: _url,
+      roomId: _roomId,
+      onRoomCode,
+      onStatusChange,
+      resume: _resume,
+      reconnect: _reconnect,
+      ...runtimeConfig
+    } = options;
+    this.onRoomCode = onRoomCode;
+    this.onStatusChange = onStatusChange;
+    this.runtime.updateConfig({
+      ...runtimeConfig,
+      stateThrottleMs:
+        runtimeConfig.stateThrottleMs ?? DEFAULT_RELAY_STATE_THROTTLE_MS,
+    });
+  }
 
   /** Tear down the runtime and relay socket. */
   stop(): void {
