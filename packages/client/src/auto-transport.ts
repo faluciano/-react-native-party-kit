@@ -1,5 +1,5 @@
 import { resolveWebSocketUrl, type LocationLike } from "./connection";
-import { normalizeRoomCode } from "./relay-room";
+import { normalizeRoomCode } from "./relay-room-core";
 import { createRelayTransport } from "./relay-transport";
 import {
   createWebSocketTransport,
