@@ -1,12 +1,12 @@
 # 🎮 Couch Kit
 
-Turn an Android TV / Fire TV into a local party-game console and use phones as web controllers.
+Build multiplayer party games where phones act as web controllers — hosted either on an **Android TV / Fire TV over LAN** or in **any browser tab via room code** (no Android TV required to try it).
 
 [![CI](https://github.com/faluciano/react-native-couch-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/faluciano/react-native-couch-kit/actions/workflows/ci.yml)
 [![Release](https://github.com/faluciano/react-native-couch-kit/actions/workflows/release.yml/badge.svg)](https://github.com/faluciano/react-native-couch-kit/actions/workflows/release.yml)
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-green.svg)
-![Coverage](https://img.shields.io/badge/coverage-76%25-yellowgreen.svg)
+[![Docs](https://img.shields.io/badge/docs-API%20%26%20llms.txt-blue.svg)](https://faluciano.github.io/react-native-couch-kit/)
 
 [![@couch-kit/host](https://img.shields.io/npm/dt/@couch-kit/host?label=%40couch-kit%2Fhost)](https://www.npmjs.com/package/@couch-kit/host)
 [![@couch-kit/client](https://img.shields.io/npm/dt/@couch-kit/client?label=%40couch-kit%2Fclient)](https://www.npmjs.com/package/@couch-kit/client)
@@ -20,11 +20,9 @@ Turn an Android TV / Fire TV into a local party-game console and use phones as w
 
 ## ✨ Features
 
-- **Local-first:** TV runs HTTP (controller) + WebSocket (game) on your LAN.
-- **TV-as-server:** Single source of truth lives on the TV.
-- **Or play cross-network:** a browser display owns the game and phones join by
-  room code through a small, game-agnostic relay — same reducer, no LAN needed.
-- **Shared reducer:** One reducer shared between host + controller.
+- **Two ways to host, one reducer:** Run on an **Android TV / Fire TV over LAN** (`@couch-kit/host` serves the controller over HTTP + game state over WebSocket) or in **any browser display via room code** (`@couch-kit/display` + a small, game-agnostic relay — no Android TV or shared Wi-Fi needed).
+- **Authoritative display host:** `@couch-kit/runtime` keeps a single source of truth on the TV or browser display and broadcasts throttled state updates.
+- **Shared reducer:** One reducer shared between host and phone controllers.
 - **Time sync + preloading:** Helpers for timing-sensitive games and heavy assets.
 - **Session recovery:** Players automatically get their state back after refreshing or reconnecting.
 - **Dev workflow:** Iterate on the controller without constantly rebuilding the TV app.
@@ -202,7 +200,10 @@ This guide assumes you are using the published `@couch-kit/*` packages from npm.
 
 ### 1. Installation
 
-> **Prerequisite:** You need an existing React Native TV application (Expo with TV config or `react-native-tvos`). If you don't have one yet, clone the [Buzz starter](https://github.com/faluciano/buzz-tv-party-game) — it's a complete working project you can build on.
+> **Two ways to start:**
+>
+> - **Android TV / Fire TV (LAN):** Needs a React Native TV app (Expo with TV config or `react-native-tvos`). If you don't have one yet, clone the [Buzz starter](https://github.com/faluciano/buzz-tv-party-game) — it's a complete working project you can build on.
+> - **Browser display + phones via room code (no TV required):** Install `@couch-kit/display` in any web app (see [Display Documentation](./packages/display/README.md)) and use the same shared reducer and web controller below.
 
 Install the library packages into your TV app:
 
@@ -572,7 +573,7 @@ Each consumer repo has a `renovate.json` scoped to the `@couch-kit/*` packages (
 
 ## 📚 Documentation
 
-- [API Reference (TypeDoc)](https://faluciano.github.io/react-native-couch-kit/) — full generated API docs
+- [API Reference (TypeDoc)](https://faluciano.github.io/react-native-couch-kit/) ([`llms.txt`](https://faluciano.github.io/react-native-couch-kit/llms.txt)) — full generated API docs
 - [Host Documentation](./packages/host/README.md)
 - [Client Documentation](./packages/client/README.md)
 - [Core Documentation](./packages/core/README.md)

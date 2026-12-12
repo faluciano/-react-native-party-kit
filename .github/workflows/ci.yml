@@ -105,7 +105,7 @@ jobs:
       matrix:
         # Boundaries of the host peerDependency range (react-native >=0.72.0):
         # the supported floor and the current latest.
-        react-native: ["0.72.0", "0.87.1"]
+        react-native: ["0.72.0", "0.88.2"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

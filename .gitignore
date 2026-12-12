@@ -42,8 +42,8 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # opencode agent config
 .opencode/
 
-# generated API docs
-docs/
+# generated API docs & llms.txt (built and deployed by .github/workflows/docs.yml)
+/docs/
 
 # isolated typedoc runtime (uses TypeScript 6 for TS7 compat)
 docs-tools/node_modules/
