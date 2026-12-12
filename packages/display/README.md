@@ -100,6 +100,7 @@ Instance members:
 - `getState()` — current authoritative state.
 - `subscribe(listener)` — subscribe to state changes; returns an unsubscribe fn.
 - `dispatch(action)` — dispatch a trusted host-side action.
+- `kickPlayer(playerId, reason?)` — remove a player immediately, notify their active connection with `KICKED`, and dispatch `__PLAYER_REMOVED__`; returns `true` if removed.
 - `roomCode` — the room's code, or `null` until the relay confirms the room.
 - `status` — `connecting` until the relay confirms the room, then `open`;
   `reconnecting` while taking the room back after a drop; `closed` once the
@@ -151,6 +152,7 @@ function DisplayApp() {
 | ------------------ | ------------------------------------------------------------------------------------------------------- |
 | `state`            | Current authoritative game state (subscribed via `useSyncExternalStore`)                                |
 | `dispatch`         | Stable host-side dispatch function                                                                      |
+| `kickPlayer`       | Stable function to remove a player immediately (`(playerId, reason?) => boolean`)                       |
 | `roomCode`         | Room code phones join with, or `null` until the relay assigns one                                       |
 | `status`           | Current `RelayDisplayStatus` (`connecting` \| `open` \| `reconnecting` \| `closed`)                     |
 | `error`            | Latest error reported through `onError`, cleared when the connection opens or begins reconnecting       |
@@ -200,7 +202,7 @@ export function App() {
   leaked socket or room.
 - **No reconnect on re-render**: inline callbacks (`onRoomCode`,
   `onStatusChange`, `onError`, `onPlayerJoined`, `onPlayerLeft`,
-  `onPlayerAssetsLoaded`), `reducer`, `project`, `authorizeAction`,
+  `onPlayerAssetsLoaded`), `reducer`, `project`, `authorizeAction`, `canJoin`,
   `stateThrottleMs`, `disconnectTimeout`, `maxPlayers`, and `debug` update in
   place via `updateConfig`. Only changing `url`, `roomId`, or `resume` tears
   down and recreates the room.

@@ -4,6 +4,7 @@
  * Exports {@link GameClient} and all non-React transport, relay, connection,
  * and time-sync utilities with zero React dependency.
  */
+export { ErrorCodes, type ErrorCode } from "@couch-kit/core";
 export * from "./game-client";
 export * from "./connection";
 export * from "./transport";

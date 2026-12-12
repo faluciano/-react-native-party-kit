@@ -61,8 +61,9 @@ export function useGameClient<S = IGameState, A extends IAction = IAction>(
     state: snapshot.state,
     playerId: snapshot.playerId,
     /**
-     * Why the last connection ended, if the transport reported a cause — for
-     * the relay, a `RelayErrorCodes` value like `ROOM_NOT_FOUND` or `ROOM_FULL`.
+     * Why the last connection ended, if the host or transport reported a cause —
+     * a `RelayErrorCodes` value like `ROOM_NOT_FOUND` or `ROOM_FULL`, or a
+     * terminal host `ErrorCodes` value like `JOIN_REJECTED` or `KICKED`.
      * `null` when connected or when the cause is unknown.
      */
     disconnectReason: snapshot.disconnectReason,
