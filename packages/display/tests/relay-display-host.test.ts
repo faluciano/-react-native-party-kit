@@ -1090,4 +1090,48 @@ describe("updateConfig", () => {
 
     host.stop();
   });
+
+  test("kickPlayer sends KICKED to the peer, removes them, and returns false for unknown ids", async () => {
+    const { host, ws } = makeHost();
+    ws.open();
+    ws.fromServer({
+      type: RelayMessageTypes.ROOM_CREATED,
+      roomId: "ROOM",
+      peerId: "h",
+    });
+    ws.fromServer({
+      type: RelayMessageTypes.PEER_JOINED,
+      roomId: "ROOM",
+      peerId: "p1",
+    });
+    ws.fromServer({
+      type: RelayMessageTypes.DATA,
+      roomId: "ROOM",
+      from: "p1",
+      data: JSON.stringify({
+        type: "JOIN",
+        payload: { secret: SECRET, name: "Alice" },
+      }),
+    });
+    await flush();
+
+    const playerIds = Object.keys(host.getState().players);
+    expect(playerIds).toHaveLength(1);
+    const playerId = playerIds[0]!;
+
+    ws.sent.length = 0;
+    expect(host.kickPlayer("missing-player")).toBe(false);
+    expect(host.kickPlayer(playerId, "Removed by host")).toBe(true);
+    expect(host.getState().players[playerId]).toBeUndefined();
+
+    const kickedMsg = ws
+      .dataMessages()
+      .find((d) => d.to === "p1" && d.msg.type === "ERROR");
+    expect(kickedMsg?.msg.payload).toEqual({
+      code: "KICKED",
+      message: "Removed by host",
+    });
+
+    host.stop();
+  });
 });

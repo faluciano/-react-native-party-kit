@@ -3,8 +3,10 @@ import {
   frameByteLength,
   DEFAULT_MAX_MESSAGE_BYTES,
   type AddressedMessage,
+  type CanJoin,
   type GameHostRuntimeConfig,
   type GameRuntimeTransport,
+  type JoinContext,
   type RuntimeActionListener,
 } from "@couch-kit/runtime";
 import type { IGameState, IAction, HostMessage } from "@couch-kit/core";
@@ -17,6 +19,8 @@ import {
   type RelayErrorCode,
   type RelayServerMessage,
 } from "@couch-kit/client";
+
+export type { CanJoin, JoinContext };
 
 /**
  * Default minimum interval (ms) between state broadcasts through a relay.
@@ -71,7 +75,8 @@ export class RelayError extends Error {
 export interface RelayDisplayHostOptions<
   S extends IGameState,
   A extends IAction,
-> extends GameHostRuntimeConfig<S, A> {
+  V = unknown,
+> extends GameHostRuntimeConfig<S, A, V> {
   /** WebSocket URL of the shared relay server. */
   url: string;
   /**
@@ -135,8 +140,12 @@ export interface RelayDisplayHostOptions<
  * Framework-agnostic (no React): a display UI subscribes via {@link subscribe} /
  * {@link getState} (e.g. React's `useSyncExternalStore`).
  */
-export class RelayDisplayHost<S extends IGameState, A extends IAction> {
-  private readonly runtime: GameHostRuntime<S, A>;
+export class RelayDisplayHost<
+  S extends IGameState,
+  A extends IAction,
+  V = unknown,
+> {
+  private readonly runtime: GameHostRuntime<S, A, V>;
   private readonly url: string;
   /** The current relay socket; replaced on each reconnect. */
   private ws!: WebSocket;
@@ -170,7 +179,7 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
   private readonly random: () => number;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(options: RelayDisplayHostOptions<S, A>) {
+  constructor(options: RelayDisplayHostOptions<S, A, V>) {
     const {
       url,
       roomId,
@@ -192,7 +201,7 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
     this.onRoomCode = onRoomCode;
     this.onStatusChange = onStatusChange;
     this.resumeEnabled = resume ?? true;
-    this.runtime = new GameHostRuntime<S, A>({
+    this.runtime = new GameHostRuntime<S, A, V>({
       ...runtimeConfig,
       stateThrottleMs:
         runtimeConfig.stateThrottleMs ?? DEFAULT_RELAY_STATE_THROTTLE_MS,
@@ -240,12 +249,22 @@ export class RelayDisplayHost<S extends IGameState, A extends IAction> {
   dispatch = (action: A): void => this.runtime.dispatch(action);
 
   /**
+   * Removes a player from the game immediately, notifying their active
+   * connection with `KICKED`, detaching them from broadcasts, and dispatching
+   * `__PLAYER_REMOVED__`.
+   *
+   * @returns `true` if the player was in `state.players` and removed, `false` otherwise.
+   */
+  kickPlayer = (playerId: string, reason?: string): boolean =>
+    this.runtime.kickPlayer(playerId, reason);
+
+  /**
    * Updates callbacks, reducer, projection, authorization, and runtime timing
    * options without tearing down the relay connection or resetting game state.
    * Connection coordinates (`url`, `roomId`, `resume`, `reconnect`) and
    * `initialState` are only read by the constructor and are ignored here.
    */
-  updateConfig(options: RelayDisplayHostOptions<S, A>): void {
+  updateConfig(options: RelayDisplayHostOptions<S, A, V>): void {
     const {
       url: _url,
       roomId: _roomId,

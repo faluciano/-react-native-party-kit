@@ -1,3 +1,4 @@
+export { ErrorCodes, type ErrorCode } from "@couch-kit/core";
 export * from "./game-client";
 export { useGameClient, type UseGameClientResult } from "./client";
 export * from "./connection";
