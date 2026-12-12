@@ -14,10 +14,14 @@ bun add -d @couch-kit/cli
 
 ### `init`
 
-Scaffolds a web controller project (Vite + React + TypeScript) to add to an existing host app. This creates only the phone/tablet side — for a full game project (host + client + shared), clone the [Buzz starter](https://github.com/faluciano/buzz-tv-party-game).
+Scaffolds a Vite + React + TypeScript project. By default (`--template controller`) it creates a web controller to add to an existing host app. Pass `--template relay` for a browser-first starter that includes both a browser Display (`RelayDisplayHost`) and a phone Controller (`useGameClient` + `createAutoTransport`) sharing one reducer — no Android TV / Expo setup required. For a full Android TV host + client + shared repo, see the [Buzz starter](https://github.com/faluciano/buzz-tv-party-game).
 
 ```bash
+# Default: web controller only
 bunx couch-kit init web-controller
+
+# Browser-first relay starter (Display + Controller in one Vite app)
+bunx couch-kit init my-relay-game --template relay
 ```
 
 ### `bundle`
@@ -63,6 +67,9 @@ bunx couch-kit simulate --interval 250
 
 # Custom action type and JSON payload for load testing a real game
 bunx couch-kit simulate --action BUZZ --payload '{"points":1}'
+
+# Connect bots through a relay server by room code
+bunx couch-kit simulate --relay wss://relay.example.com --room ABCD --count 4
 ```
 
 ### `replay`
@@ -98,6 +105,9 @@ bunx couch-kit dev
 
 # Custom port
 bunx couch-kit dev --port 3000
+
+# Suppress the terminal QR code
+bunx couch-kit dev --no-qr
 ```
 
-Prints the LAN URL (e.g., `http://192.168.1.50:5173`) so you can pass it as `devServerUrl` to `GameHostProvider`. Requires `vite` as a dev dependency in your web controller project.
+Prints the LAN URL (e.g., `http://192.168.1.50:5173`) and a scannable terminal QR code (disable with `--no-qr`) so phones can open it immediately or you can pass it as `devServerUrl` to `GameHostProvider`. Requires `vite` as a dev dependency in your web controller project.

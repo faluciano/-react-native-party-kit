@@ -12,10 +12,52 @@ export function isValidWebSocketUrl(value: string): boolean {
   }
 }
 
+/**
+ * Builds the relay WebSocket URL for `roomId`, matching `relayRoomUrl` in
+ * `@couch-kit/client` (`/r/<roomId>`), while leaving URLs that already carry a
+ * `/r/<room>` path or `?room=` parameter untouched.
+ */
+export function buildRelaySocketUrl(relayUrl: string, roomId: string): string {
+  const parsed = new URL(relayUrl);
+  const pathSegments = parsed.pathname.split("/").filter(Boolean);
+  if (
+    (pathSegments[0] === "r" && Boolean(pathSegments[1])) ||
+    parsed.searchParams.has("room")
+  ) {
+    return relayUrl;
+  }
+  const [rawBase, query] = relayUrl.split("?", 2);
+  const base = (rawBase ?? "").replace(/\/+$/, "");
+  const path = `${base}/r/${encodeURIComponent(roomId)}`;
+  return query ? `${path}?${query}` : path;
+}
+
+/** Formats the relay `JOIN_ROOM` control frame. */
+export function createRelayJoinRoomFrame(roomId: string): string {
+  return JSON.stringify({
+    type: "JOIN_ROOM",
+    roomId,
+  });
+}
+
+/** Wraps a Couch Kit game message in a relay `DATA` envelope. */
+export function wrapRelayDataFrame(
+  roomId: string,
+  gameMessage: unknown,
+): string {
+  return JSON.stringify({
+    type: "DATA",
+    roomId,
+    data: JSON.stringify(gameMessage),
+  });
+}
+
 export const simulateCommand = new Command("simulate")
   .description("Spawns headless bots to simulate players")
   .option("-n, --count <number>", "Number of bots", "4")
   .option("-u, --url <url>", "WebSocket URL of host", DEFAULT_SIMULATE_URL)
+  .option("--relay <url>", "Relay WebSocket URL (use with --room)")
+  .option("--room <code>", "Room code on the relay server (use with --relay)")
   .option("-i, --interval <ms>", "Action interval in ms", "1000")
   .option("-a, --action <type>", "Action type bots send", "RANDOM_ACTION")
   .option(
@@ -27,6 +69,9 @@ export const simulateCommand = new Command("simulate")
     const url = String(options.url ?? "");
     const interval = parseWholeNumber(options.interval);
     const actionType = String(options.action ?? "RANDOM_ACTION").trim();
+
+    const hasRelay = options.relay !== undefined;
+    const hasRoom = options.room !== undefined;
 
     if (count === null) {
       console.error(
@@ -42,13 +87,45 @@ export const simulateCommand = new Command("simulate")
       process.exit(1);
       return;
     }
-    if (!isValidWebSocketUrl(url)) {
+    if (hasRelay && !hasRoom) {
+      console.error("Error: --relay requires --room <code>");
+      process.exit(1);
+      return;
+    }
+    if (hasRoom && !hasRelay) {
+      console.error("Error: --room requires --relay <url>");
+      process.exit(1);
+      return;
+    }
+
+    const relayMode = hasRelay && hasRoom;
+    let targetUrl = url;
+    let roomId = "";
+
+    if (relayMode) {
+      const relayUrl = String(options.relay).trim();
+      roomId = String(options.room).trim().toUpperCase();
+      if (!isValidWebSocketUrl(relayUrl)) {
+        console.error(
+          `Error: --relay must be a valid ws:// or wss:// URL, got "${options.relay}"`,
+        );
+        process.exit(1);
+        return;
+      }
+      if (!roomId) {
+        console.error("Error: --room must be a non-empty room code");
+        process.exit(1);
+        return;
+      }
+      targetUrl = buildRelaySocketUrl(relayUrl, roomId);
+    } else if (!isValidWebSocketUrl(url)) {
       console.error(
         `Error: --url must be a valid ws:// or wss:// URL, got "${url}"`,
       );
       process.exit(1);
       return;
     }
+
     if (!actionType) {
       console.error("Error: --action must be a non-empty action type");
       process.exit(1);
@@ -70,7 +147,13 @@ export const simulateCommand = new Command("simulate")
       }
     }
 
-    console.log(`Spawning ${count} bots connecting to ${url}...`);
+    if (relayMode) {
+      console.log(
+        `Spawning ${count} bots joining room ${roomId} via relay ${targetUrl}...`,
+      );
+    } else {
+      console.log(`Spawning ${count} bots connecting to ${url}...`);
+    }
     if (count === 0) return;
 
     const bots: WebSocket[] = [];
@@ -95,13 +178,59 @@ export const simulateCommand = new Command("simulate")
       if (aborted) break;
 
       const secret = generateId();
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(targetUrl);
       let botInterval: ReturnType<typeof setInterval> | null = null;
+      let socketOpened = false;
+      let joinedRelayRoom = false;
+
       const clearBotInterval = () => {
         if (botInterval !== null) {
           clearInterval(botInterval);
           intervals.delete(botInterval);
           botInterval = null;
+        }
+      };
+
+      const sendGameMessage = (gameMessage: unknown) => {
+        if (relayMode) {
+          ws.send(wrapRelayDataFrame(roomId, gameMessage));
+        } else {
+          ws.send(JSON.stringify(gameMessage));
+        }
+      };
+
+      const startGameSession = () => {
+        sendGameMessage({
+          type: MessageTypes.JOIN,
+          payload: { name: `Bot ${i}`, avatar: "bot", secret },
+        });
+
+        botInterval = setInterval(
+          () => {
+            if (ws.readyState === WebSocket.OPEN) {
+              sendGameMessage({
+                type: MessageTypes.ACTION,
+                payload: {
+                  type: actionType,
+                  payload: hasCustomPayload ? customPayload : Math.random(),
+                },
+              });
+            }
+          },
+          interval + Math.random() * 500,
+        ); // Add jitter
+
+        intervals.add(botInterval);
+      };
+
+      const handleGameMessage = (msg: {
+        type?: unknown;
+        payload?: { playerId?: unknown; message?: unknown };
+      }) => {
+        if (msg.type === MessageTypes.WELCOME) {
+          console.log(`[Bot ${i}] Joined as ${msg.payload?.playerId}`);
+        } else if (msg.type === MessageTypes.ERROR) {
+          console.error(`[Bot ${i}] Server error: ${msg.payload?.message}`);
         }
       };
 
@@ -111,36 +240,15 @@ export const simulateCommand = new Command("simulate")
           return;
         }
 
+        socketOpened = true;
         console.log(`[Bot ${i}] Connected`);
-        everConnected = true;
 
-        // Join
-        ws.send(
-          JSON.stringify({
-            type: MessageTypes.JOIN,
-            payload: { name: `Bot ${i}`, avatar: "bot", secret },
-          }),
-        );
-
-        // Actions loop
-        botInterval = setInterval(
-          () => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: MessageTypes.ACTION,
-                  payload: {
-                    type: actionType,
-                    payload: hasCustomPayload ? customPayload : Math.random(),
-                  },
-                }),
-              );
-            }
-          },
-          interval + Math.random() * 500,
-        ); // Add jitter
-
-        intervals.add(botInterval);
+        if (relayMode) {
+          ws.send(createRelayJoinRoomFrame(roomId));
+        } else {
+          everConnected = true;
+          startGameSession();
+        }
       });
 
       ws.addEventListener("message", (event) => {
@@ -148,10 +256,31 @@ export const simulateCommand = new Command("simulate")
           const msg = JSON.parse(
             typeof event.data === "string" ? event.data : event.data.toString(),
           );
-          if (msg.type === MessageTypes.WELCOME) {
-            console.log(`[Bot ${i}] Joined as ${msg.payload.playerId}`);
-          } else if (msg.type === MessageTypes.ERROR) {
-            console.error(`[Bot ${i}] Server error: ${msg.payload.message}`);
+          if (relayMode) {
+            if (msg.type === "ROOM_JOINED") {
+              console.log(
+                `[Bot ${i}] Joined relay room ${msg.roomId ?? roomId}`,
+              );
+              if (!joinedRelayRoom) {
+                joinedRelayRoom = true;
+                everConnected = true;
+                startGameSession();
+              }
+            } else if (msg.type === "DATA" && typeof msg.data === "string") {
+              handleGameMessage(JSON.parse(msg.data));
+            } else if (msg.type === "ERROR") {
+              const code = typeof msg.code === "string" ? msg.code : "UNKNOWN";
+              const message =
+                typeof msg.message === "string"
+                  ? msg.message
+                  : "Unknown relay error";
+              console.error(`[Bot ${i}] Relay error (${code}): ${message}`);
+              if (!joinedRelayRoom) {
+                ws.close();
+              }
+            }
+          } else {
+            handleGameMessage(msg);
           }
         } catch {
           // Ignore unparseable messages
@@ -172,8 +301,14 @@ export const simulateCommand = new Command("simulate")
       });
 
       ws.addEventListener("error", () => {
-        if (everConnected) {
+        if (socketOpened || everConnected) {
           console.error(`[Bot ${i}] Connection error`);
+          return;
+        }
+        if (relayMode) {
+          console.error(
+            `[Bot ${i}] Could not connect to relay ${targetUrl}. Is the relay server running?`,
+          );
           return;
         }
         console.error(

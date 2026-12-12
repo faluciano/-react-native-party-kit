@@ -100,4 +100,31 @@ describe("reconstructArgs", () => {
       '{"points":1}',
     ]);
   });
+
+  test("forwards --no-qr, --relay/--room, and --template options cleanly", () => {
+    expect(
+      parseWith(
+        (cmd) =>
+          cmd
+            .option("--no-host", "No host")
+            .option("--no-qr", "Suppress QR code"),
+        ["--no-qr"],
+      ),
+    ).toEqual(["--no-qr"]);
+
+    expect(
+      parseWith(
+        (cmd) =>
+          cmd.option("--relay <url>", "Relay").option("--room <code>", "Room"),
+        ["--relay", "wss://relay.example.com", "--room", "ABCD"],
+      ),
+    ).toEqual(["--relay", "wss://relay.example.com", "--room", "ABCD"]);
+
+    expect(
+      parseWith(
+        (cmd) => cmd.option("-t, --template <type>", "Template", "controller"),
+        ["-t", "relay"],
+      ),
+    ).toEqual(["--template", "relay"]);
+  });
 });

@@ -254,6 +254,48 @@ describe("dev command with a project vite", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("suppresses terminal QR output when --no-qr is passed", async () => {
+    const root = projectWithVite("index.js", { ".": "./index.js" });
+    restore[0]();
+    const logs: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...args) => {
+      logs.push(args.map(String).join(" "));
+    });
+    restore = [() => logSpy.mockRestore()];
+
+    const { dev } = await import("../src/commands/dev");
+    try {
+      process.chdir(root);
+      await dev.parseAsync(["--port", "5184", "--no-qr"], { from: "user" });
+
+      const output = logs.join("\n");
+      expect(output).toContain("http://localhost:5184/");
+      expect(output).not.toContain("█");
+      expect(output).not.toContain("Scan QR");
+    } finally {
+      dev.setOptionValue("qr", true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("formatLanOutput", () => {
+  test("includes a terminal QR code by default and omits it when disabled", async () => {
+    const { formatLanOutput } = await import("../src/commands/dev");
+    const lanUrl = "http://192.168.1.42:5173/";
+
+    const withQr = formatLanOutput(lanUrl, true);
+    expect(withQr).toContain(`LAN:     ${lanUrl}`);
+    expect(withQr).toContain("█");
+    expect(withQr).toContain("Scan QR or open LAN URL");
+
+    const withoutQr = formatLanOutput(lanUrl, false);
+    expect(withoutQr).toContain(`LAN:     ${lanUrl}`);
+    expect(withoutQr).not.toContain("█");
+    expect(withoutQr).not.toContain("Scan QR");
+    expect(withoutQr).toContain("Open LAN URL");
+  });
 });
 
 describe("importEntry", () => {

@@ -3,6 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { toErrorMessage } from "@couch-kit/core";
 
+export const INIT_TEMPLATES = ["controller", "relay"] as const;
+export type InitTemplate = (typeof INIT_TEMPLATES)[number];
+
+/** Whether `value` is a supported `couch-kit init --template` name. */
+export function isInitTemplate(value: string): value is InitTemplate {
+  return (INIT_TEMPLATES as readonly string[]).includes(value);
+}
+
 /**
  * Converts a directory name (from `path.basename(targetDir)`) into a valid
  * lowercase npm package name, falling back to `"web-controller"` if empty.
@@ -32,108 +40,103 @@ function detectPackageManager(): string {
   return "npm";
 }
 
-export const initCommand = new Command("init")
-  .description("Scaffolds a new web controller project")
-  .argument("[name]", "Project name", "web-controller")
-  .action(async (name) => {
-    console.log(`Creating ${name}...`);
+function writeSharedScaffoldFiles(
+  targetDir: string,
+  packageName: string,
+  template: InitTemplate,
+): void {
+  const dependencies: Record<string, string> = {
+    react: "^19.0.0",
+    "react-dom": "^19.0.0",
+    "@couch-kit/client": "latest",
+    "@couch-kit/core": "latest",
+  };
 
-    try {
-      const targetDir = path.resolve(process.cwd(), name);
+  if (template === "relay") {
+    dependencies["@couch-kit/display"] = "latest";
+    dependencies["@couch-kit/runtime"] = "latest";
+  }
 
-      if (fs.existsSync(targetDir)) {
-        throw new Error(`Directory ${name} already exists`);
-      }
+  const packageJson = {
+    name: packageName,
+    private: true,
+    version: "0.0.0",
+    type: "module",
+    scripts: {
+      dev: "vite",
+      build: "tsc && vite build",
+      preview: "vite preview",
+    },
+    dependencies,
+    devDependencies: {
+      "@types/react": "^19.0.0",
+      "@types/react-dom": "^19.0.0",
+      "@vitejs/plugin-react": "^6.0.0",
+      typescript: "^5.7.0",
+      vite: "^8.0.0",
+    },
+  };
 
-      fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(targetDir, "package.json"),
+    JSON.stringify(packageJson, null, 2) + "\n",
+  );
 
-      // Create minimal Vite + React + TS scaffold
-      const packageName = sanitizePackageName(path.basename(targetDir));
-      const packageJson = {
-        name: packageName,
-        private: true,
-        version: "0.0.0",
-        type: "module",
-        scripts: {
-          dev: "vite",
-          build: "tsc && vite build",
-          preview: "vite preview",
+  // Create basic tsconfig
+  fs.writeFileSync(
+    path.join(targetDir, "tsconfig.json"),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ES2020",
+          useDefineForClassFields: true,
+          lib: ["ES2020", "DOM", "DOM.Iterable"],
+          module: "ESNext",
+          skipLibCheck: true,
+          moduleResolution: "bundler",
+          allowImportingTsExtensions: true,
+          resolveJsonModule: true,
+          isolatedModules: true,
+          noEmit: true,
+          jsx: "react-jsx",
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          exactOptionalPropertyTypes: true,
+          noUnusedLocals: true,
+          noUnusedParameters: true,
+          noFallthroughCasesInSwitch: true,
         },
-        dependencies: {
-          react: "^19.0.0",
-          "react-dom": "^19.0.0",
-          "@couch-kit/client": "latest",
-          "@couch-kit/core": "latest",
+        include: ["src"],
+        references: [{ path: "./tsconfig.node.json" }],
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+
+  // Create tsconfig.node.json
+  fs.writeFileSync(
+    path.join(targetDir, "tsconfig.node.json"),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          composite: true,
+          skipLibCheck: true,
+          module: "ESNext",
+          moduleResolution: "bundler",
+          allowSyntheticDefaultImports: true,
         },
-        devDependencies: {
-          "@types/react": "^19.0.0",
-          "@types/react-dom": "^19.0.0",
-          "@vitejs/plugin-react": "^6.0.0",
-          typescript: "^5.7.0",
-          vite: "^8.0.0",
-        },
-      };
+        include: ["vite.config.ts"],
+      },
+      null,
+      2,
+    ) + "\n",
+  );
 
-      fs.writeFileSync(
-        path.join(targetDir, "package.json"),
-        JSON.stringify(packageJson, null, 2) + "\n",
-      );
-
-      // Create basic tsconfig
-      fs.writeFileSync(
-        path.join(targetDir, "tsconfig.json"),
-        JSON.stringify(
-          {
-            compilerOptions: {
-              target: "ES2020",
-              useDefineForClassFields: true,
-              lib: ["ES2020", "DOM", "DOM.Iterable"],
-              module: "ESNext",
-              skipLibCheck: true,
-              moduleResolution: "bundler",
-              allowImportingTsExtensions: true,
-              resolveJsonModule: true,
-              isolatedModules: true,
-              noEmit: true,
-              jsx: "react-jsx",
-              strict: true,
-              noUncheckedIndexedAccess: true,
-              exactOptionalPropertyTypes: true,
-              noUnusedLocals: true,
-              noUnusedParameters: true,
-              noFallthroughCasesInSwitch: true,
-            },
-            include: ["src"],
-            references: [{ path: "./tsconfig.node.json" }],
-          },
-          null,
-          2,
-        ) + "\n",
-      );
-
-      // Create tsconfig.node.json
-      fs.writeFileSync(
-        path.join(targetDir, "tsconfig.node.json"),
-        JSON.stringify(
-          {
-            compilerOptions: {
-              composite: true,
-              skipLibCheck: true,
-              module: "ESNext",
-              moduleResolution: "bundler",
-              allowSyntheticDefaultImports: true,
-            },
-            include: ["vite.config.ts"],
-          },
-          null,
-          2,
-        ) + "\n",
-      );
-
-      // Create vite.config.ts
-      fs.writeFileSync(
-        path.join(targetDir, "vite.config.ts"),
-        `
+  // Create vite.config.ts
+  fs.writeFileSync(
+    path.join(targetDir, "vite.config.ts"),
+    `
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -143,21 +146,23 @@ export default defineConfig({
   base: './', // Important for relative paths in Android WebView
 })
 `,
-      );
+  );
 
-      // Create src directory
-      fs.mkdirSync(path.join(targetDir, "src"), { recursive: true });
+  // Create src directory
+  fs.mkdirSync(path.join(targetDir, "src"), { recursive: true });
 
-      // Create index.html
-      fs.writeFileSync(
-        path.join(targetDir, "index.html"),
-        `
+  // Create index.html
+  const title =
+    template === "relay" ? "Couch Kit Relay Starter" : "Game Controller";
+  fs.writeFileSync(
+    path.join(targetDir, "index.html"),
+    `
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Game Controller</title>
+    <title>${title}</title>
   </head>
   <body>
     <div id="root"></div>
@@ -165,12 +170,12 @@ export default defineConfig({
   </body>
 </html>
 `,
-      );
+  );
 
-      // Create main.tsx
-      fs.writeFileSync(
-        path.join(targetDir, "src/main.tsx"),
-        `
+  // Create main.tsx
+  fs.writeFileSync(
+    path.join(targetDir, "src/main.tsx"),
+    `
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
@@ -182,12 +187,12 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 )
 `,
-      );
+  );
 
-      // Vite's types, so `import.meta.env` typechecks.
-      fs.writeFileSync(
-        path.join(targetDir, "src/vite-env.d.ts"),
-        `/// <reference types="vite/client" />
+  // Vite's types, so `import.meta.env` typechecks.
+  fs.writeFileSync(
+    path.join(targetDir, "src/vite-env.d.ts"),
+    `/// <reference types="vite/client" />
 
 interface ImportMetaEnv {
   /** WebSocket URL of your relay, for joining by room code away from the TV. */
@@ -200,12 +205,64 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 `,
-      );
+  );
 
-      // Create App.tsx
-      fs.writeFileSync(
-        path.join(targetDir, "src/App.tsx"),
-        `import { useMemo, useState, type ReactNode } from 'react';
+  fs.writeFileSync(
+    path.join(targetDir, "src/index.css"),
+    `
+body { margin: 0; background: #111; color: #fff; }
+`,
+  );
+
+  // Write sample reducer (shared between Display and Controller in relay mode)
+  const reducerContent = `import type { IAction, IGameState, GameReducer } from "@couch-kit/core";
+
+export interface GameState extends IGameState {
+  score: number;
+  round: number;
+}
+
+export interface GameAction extends IAction {
+  type: "SCORE" | "NEXT_ROUND" | "RESET";
+  payload?: { points?: number };
+}
+
+export const gameReducer: GameReducer<GameState, GameAction> = (state, action) => {
+  switch (action.type) {
+    case "SCORE":
+      return { ...state, score: state.score + (action.payload?.points ?? 1) };
+    case "NEXT_ROUND":
+      return { ...state, round: state.round + 1 };
+    case "RESET":
+      return { ...state, score: 0, round: 1 };
+    default:
+      return state;
+  }
+};
+
+export const initialState: GameState = {
+  status: "lobby",
+  players: {},
+  score: 0,
+  round: 1,
+};
+`;
+  fs.writeFileSync(path.join(targetDir, "src/reducer.ts"), reducerContent);
+
+  // Write .gitignore
+  const gitignoreContent = `node_modules/
+dist/
+lib/
+.DS_Store
+*.local
+`;
+  fs.writeFileSync(path.join(targetDir, ".gitignore"), gitignoreContent);
+}
+
+function writeControllerTemplateFiles(targetDir: string): void {
+  fs.writeFileSync(
+    path.join(targetDir, "src/App.tsx"),
+    `import { useMemo, useState, type ReactNode } from 'react';
 import {
   createAutoTransport,
   describeRelayError,
@@ -346,65 +403,527 @@ const buttonStyle = { fontSize: 24, padding: '20px 40px', width: '100%', marginT
 
 export default App
 `,
-      );
+  );
+}
 
-      fs.writeFileSync(
-        path.join(targetDir, "src/index.css"),
-        `
-body { margin: 0; background: #111; color: #fff; }
+function writeRelayTemplateFiles(targetDir: string): void {
+  fs.writeFileSync(
+    path.join(targetDir, ".env.example"),
+    `# WebSocket URL of your Couch Kit relay server (e.g. local services/relay or deployed Cloudflare Worker)
+VITE_RELAY_URL=ws://localhost:8787
 `,
+  );
+
+  fs.writeFileSync(
+    path.join(targetDir, "src/DisplayView.tsx"),
+    `import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { RelayDisplayHost, type RelayDisplayStatus } from '@couch-kit/display';
+import {
+  gameReducer,
+  initialState,
+  type GameAction,
+  type GameState,
+} from './reducer';
+
+interface DisplayViewProps {
+  relayUrl: string;
+  onSwitchToController: () => void;
+}
+
+export function DisplayView({
+  relayUrl,
+  onSwitchToController,
+}: DisplayViewProps) {
+  const [host, setHost] = useState<RelayDisplayHost<GameState, GameAction> | null>(
+    null,
+  );
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [status, setStatus] = useState<RelayDisplayStatus>('connecting');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRoomCode(null);
+    setStatus('connecting');
+    setError(null);
+
+    const instance = new RelayDisplayHost<GameState, GameAction>({
+      url: relayUrl,
+      reducer: gameReducer,
+      initialState,
+      onRoomCode: (code) => setRoomCode(code),
+      onStatusChange: (nextStatus) => setStatus(nextStatus),
+      onError: (err) => setError(err.message),
+    });
+
+    setHost(instance);
+    return () => {
+      instance.stop();
+      setHost(null);
+    };
+  }, [relayUrl]);
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      host ? host.subscribe(onStoreChange) : () => {},
+    [host],
+  );
+  const getSnapshot = useCallback(
+    () => (host ? host.getState() : initialState),
+    [host],
+  );
+  const state = useSyncExternalStore(subscribe, getSnapshot);
+
+  const joinUrl =
+    roomCode && typeof window !== 'undefined'
+      ? \`\${window.location.origin}\${window.location.pathname}?room=\${encodeURIComponent(roomCode)}\`
+      : null;
+
+  const players = Object.values(state.players);
+
+  return (
+    <div style={containerStyle}>
+      <header style={headerStyle}>
+        <h1 style={{ margin: 0 }}>Couch Kit Display</h1>
+        <button
+          type="button"
+          onClick={onSwitchToController}
+          style={secondaryButtonStyle}
+        >
+          Join as Player
+        </button>
+      </header>
+
+      <p style={{ opacity: 0.75 }}>Relay status: {status}</p>
+      {error && <p style={{ color: '#f87171' }}>Error: {error}</p>}
+
+      <section style={cardStyle}>
+        <p style={{ margin: 0, opacity: 0.75 }}>Room Code</p>
+        <p
+          style={{
+            fontSize: 48,
+            fontWeight: 700,
+            letterSpacing: 6,
+            margin: '8px 0',
+          }}
+        >
+          {roomCode ?? '----'}
+        </p>
+        {joinUrl && (
+          <p style={{ margin: '8px 0 0', wordBreak: 'break-all' }}>
+            Join link:{' '}
+            <a
+              href={joinUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: '#60a5fa' }}
+            >
+              {joinUrl}
+            </a>
+          </p>
+        )}
+      </section>
+
+      <section style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Score: {state.score}</h2>
+        <p style={{ opacity: 0.75 }}>Round {state.round}</p>
+        <button
+          type="button"
+          disabled={!host || status !== 'open'}
+          onClick={() => host?.dispatch({ type: 'RESET' })}
+          style={secondaryButtonStyle}
+        >
+          Reset Score
+        </button>
+      </section>
+
+      <section style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Players ({players.length})</h2>
+        {players.length === 0 ? (
+          <p style={{ opacity: 0.75 }}>
+            Open the join link on a phone or in a second browser tab to buzz in.
+          </p>
+        ) : (
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {players.map((player) => (
+              <li key={player.id} style={{ padding: '6px 0' }}>
+                {player.name} ·{' '}
+                {player.connected ? 'connected' : 'disconnected'}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const containerStyle = {
+  maxWidth: 640,
+  margin: '0 auto',
+  padding: 24,
+  fontFamily: 'system-ui',
+};
+
+const headerStyle = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  gap: 12,
+};
+
+const cardStyle = {
+  background: '#1c1c1e',
+  borderRadius: 12,
+  padding: 20,
+  marginTop: 16,
+};
+
+const secondaryButtonStyle = {
+  fontSize: 16,
+  padding: '10px 16px',
+  cursor: 'pointer',
+};
+`,
+  );
+
+  fs.writeFileSync(
+    path.join(targetDir, "src/ControllerView.tsx"),
+    `import { useMemo, useState, type ReactNode } from 'react';
+import {
+  createAutoTransport,
+  describeRelayError,
+  useGameClient,
+  useRelayRoom,
+  type ConnectableAutoTransport,
+} from '@couch-kit/client';
+import { gameReducer, initialState } from './reducer';
+
+interface ControllerViewProps {
+  relayUrl?: string | undefined;
+  onSwitchToDisplay: () => void;
+}
+
+export function ControllerView({
+  relayUrl,
+  onSwitchToDisplay,
+}: ControllerViewProps) {
+  const { roomId, setRoomId, clearRoomId } = useRelayRoom();
+  const transport = useMemo(
+    () =>
+      createAutoTransport({
+        relayUrl,
+        url: import.meta.env.VITE_DEV_WS_URL,
+        roomId,
+      }),
+    [relayUrl, roomId],
+  );
+
+  if (transport.kind === 'none') {
+    if (transport.reason === 'NO_RELAY_URL') {
+      return (
+        <Page onSwitchToDisplay={onSwitchToDisplay}>
+          <p>
+            No relay URL is configured, so this controller cannot join by room
+            code yet.
+          </p>
+          <p>Set VITE_RELAY_URL in .env.local or configure one on the Display screen.</p>
+          <button type="button" onClick={clearRoomId} style={buttonStyle}>
+            Clear room code
+          </button>
+        </Page>
       );
-
-      // Write sample reducer
-      const reducerContent = `import type { IAction, IGameState, GameReducer } from "@couch-kit/core";
-
-export interface GameState extends IGameState {
-  score: number;
-  round: number;
-}
-
-export interface GameAction extends IAction {
-  type: "SCORE" | "NEXT_ROUND" | "RESET";
-  payload?: { points?: number };
-}
-
-export const gameReducer: GameReducer<GameState, GameAction> = (state, action) => {
-  switch (action.type) {
-    case "SCORE":
-      return { ...state, score: state.score + (action.payload?.points ?? 1) };
-    case "NEXT_ROUND":
-      return { ...state, round: state.round + 1 };
-    case "RESET":
-      return { ...state, score: 0, round: 1 };
-    default:
-      return state;
+    }
+    return (
+      <JoinScreen
+        onJoin={setRoomId}
+        onSwitchToDisplay={onSwitchToDisplay}
+      />
+    );
   }
-};
 
-export const initialState: GameState = {
-  status: "lobby",
-  players: {},
-  score: 0,
-  round: 1,
-};
-`;
-      fs.writeFileSync(path.join(targetDir, "src/reducer.ts"), reducerContent);
+  return (
+    <ConnectedController
+      key={transport.connectionKey}
+      transport={transport}
+      onLeave={clearRoomId}
+      onSwitchToDisplay={onSwitchToDisplay}
+    />
+  );
+}
 
-      // Write .gitignore
-      const gitignoreContent = `node_modules/
-dist/
-lib/
-.DS_Store
-*.local
-`;
-      fs.writeFileSync(path.join(targetDir, ".gitignore"), gitignoreContent);
+function ConnectedController({
+  transport,
+  onLeave,
+  onSwitchToDisplay,
+}: {
+  transport: ConnectableAutoTransport;
+  onLeave: () => void;
+  onSwitchToDisplay: () => void;
+}) {
+  const { status, playerId, state, sendAction, disconnectReason } =
+    useGameClient({
+      initialState,
+      reducer: gameReducer,
+      createTransport: transport.createTransport,
+      connectionKey: transport.connectionKey,
+    });
+
+  const joinError = describeRelayError(disconnectReason);
+  if (joinError) {
+    return (
+      <Page onSwitchToDisplay={onSwitchToDisplay}>
+        <p>{joinError}</p>
+        <button type="button" onClick={onLeave} style={buttonStyle}>
+          Enter another code
+        </button>
+      </Page>
+    );
+  }
+
+  return (
+    <Page onSwitchToDisplay={onSwitchToDisplay}>
+      <p>
+        {transport.kind === 'relay' ? \`Room \${transport.roomId}\` : 'Local'} ·{' '}
+        {status}
+      </p>
+      <p style={{ fontSize: 28, fontWeight: 700 }}>Score: {state.score}</p>
+      <button
+        type="button"
+        disabled={status !== 'connected' || !playerId}
+        onClick={() => sendAction({ type: 'SCORE' })}
+        style={buttonStyle}
+      >
+        BUZZ!
+      </button>
+    </Page>
+  );
+}
+
+function JoinScreen({
+  onJoin,
+  onSwitchToDisplay,
+}: {
+  onJoin: (code: string) => void;
+  onSwitchToDisplay: () => void;
+}) {
+  const [code, setCode] = useState('');
+  return (
+    <Page onSwitchToDisplay={onSwitchToDisplay}>
+      <p>Open the join link from the Display screen, or enter its room code:</p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (code.trim()) onJoin(code);
+        }}
+      >
+        <input
+          aria-label="Room code"
+          placeholder="ABCD"
+          value={code}
+          onChange={(event) => setCode(event.target.value.toUpperCase())}
+          style={{
+            fontSize: 24,
+            padding: 12,
+            width: '100%',
+            boxSizing: 'border-box',
+          }}
+        />
+        <button type="submit" disabled={!code.trim()} style={buttonStyle}>
+          Join
+        </button>
+      </form>
+    </Page>
+  );
+}
+
+function Page({
+  children,
+  onSwitchToDisplay,
+}: {
+  children: ReactNode;
+  onSwitchToDisplay: () => void;
+}) {
+  return (
+    <div style={{ maxWidth: 480, margin: '0 auto', padding: 20, fontFamily: 'system-ui' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h1 style={{ margin: 0 }}>Controller</h1>
+        <button type="button" onClick={onSwitchToDisplay} style={{ fontSize: 14, padding: '8px 12px' }}>
+          Host Display
+        </button>
+      </header>
+      {children}
+    </div>
+  );
+}
+
+const buttonStyle = {
+  fontSize: 24,
+  padding: '20px 40px',
+  width: '100%',
+  marginTop: 12,
+};
+`,
+  );
+
+  fs.writeFileSync(
+    path.join(targetDir, "src/App.tsx"),
+    `import { useState } from 'react';
+import { ControllerView } from './ControllerView';
+import { DisplayView } from './DisplayView';
+
+type AppMode = 'display' | 'controller';
+
+function initialModeFromLocation(): AppMode {
+  if (typeof window === 'undefined') return 'display';
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get('mode');
+  if (mode === 'display') return 'display';
+  if (mode === 'controller' || params.get('room')) return 'controller';
+  return 'display';
+}
+
+function updateUrlMode(mode: AppMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (mode === 'display') {
+      url.searchParams.delete('room');
+      url.searchParams.set('mode', 'display');
+    } else {
+      url.searchParams.delete('mode');
+    }
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // Ignore history errors in restricted environments.
+  }
+}
+
+// Browser-first starter: one Vite app with both the Display host (?mode=display
+// or /) and the Phone controller (?room=CODE), sharing src/reducer.ts.
+function App() {
+  const [mode, setMode] = useState<AppMode>(() => initialModeFromLocation());
+  const configuredRelay = import.meta.env.VITE_RELAY_URL ?? '';
+  const [relayUrl, setRelayUrl] = useState<string>(configuredRelay);
+  const [draftRelayUrl, setDraftRelayUrl] = useState<string>(
+    configuredRelay || 'ws://localhost:8787',
+  );
+
+  const switchMode = (nextMode: AppMode) => {
+    setMode(nextMode);
+    updateUrlMode(nextMode);
+  };
+
+  if (mode === 'controller') {
+    return (
+      <ControllerView
+        relayUrl={relayUrl || undefined}
+        onSwitchToDisplay={() => switchMode('display')}
+      />
+    );
+  }
+
+  if (!relayUrl) {
+    return (
+      <div style={{ maxWidth: 520, margin: '0 auto', padding: 24, fontFamily: 'system-ui' }}>
+        <h1>Couch Kit Relay Starter</h1>
+        <p>
+          Point this app at your Couch Kit relay server (for example a local{' '}
+          <code>services/relay</code> instance or your deployed Cloudflare Worker),
+          or set <code>VITE_RELAY_URL</code> in <code>.env.local</code>.
+        </p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draftRelayUrl.trim()) setRelayUrl(draftRelayUrl.trim());
+          }}
+        >
+          <input
+            aria-label="Relay WebSocket URL"
+            value={draftRelayUrl}
+            onChange={(event) => setDraftRelayUrl(event.target.value)}
+            style={{
+              fontSize: 18,
+              padding: 12,
+              width: '100%',
+              boxSizing: 'border-box',
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!draftRelayUrl.trim()}
+            style={{ fontSize: 18, padding: '14px 24px', width: '100%', marginTop: 12 }}
+          >
+            Start Browser Display
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <DisplayView
+      relayUrl={relayUrl}
+      onSwitchToController={() => switchMode('controller')}
+    />
+  );
+}
+
+export default App
+`,
+  );
+}
+
+export const initCommand = new Command("init")
+  .description("Scaffolds a new web controller or relay starter project")
+  .argument("[name]", "Project name", "web-controller")
+  .option(
+    "-t, --template <type>",
+    'Project template ("controller" or "relay")',
+    "controller",
+  )
+  .action(async (name: string, options: { template?: string }) => {
+    try {
+      const rawTemplate = String(options.template ?? "controller");
+      const template = rawTemplate.trim().toLowerCase();
+      if (!isInitTemplate(template)) {
+        throw new Error(
+          `Unknown template "${rawTemplate}". Expected one of: ${INIT_TEMPLATES.join(", ")}`,
+        );
+      }
+
+      console.log(`Creating ${name}...`);
+
+      const targetDir = path.resolve(process.cwd(), name);
+
+      if (fs.existsSync(targetDir)) {
+        throw new Error(`Directory ${name} already exists`);
+      }
+
+      fs.mkdirSync(targetDir, { recursive: true });
+
+      // Create minimal Vite + React + TS scaffold
+      const packageName = sanitizePackageName(path.basename(targetDir));
+      writeSharedScaffoldFiles(targetDir, packageName, template);
+
+      if (template === "relay") {
+        writeRelayTemplateFiles(targetDir);
+      } else {
+        writeControllerTemplateFiles(targetDir);
+      }
 
       const pm = detectPackageManager();
 
       console.log(`Done! Created new project in ${name}`);
-      console.log(
-        `\nNext steps:\n  cd ${name}\n  ${pm} install\n  ${pm} run dev\n`,
-      );
+      if (template === "relay") {
+        console.log(
+          `\nNext steps:\n  cd ${name}\n  ${pm} install\n  VITE_RELAY_URL=ws://localhost:8787 ${pm} run dev\n` +
+            `\nOpen / for the Display view and ?room=CODE on a phone or second tab to join.\n`,
+        );
+      } else {
+        console.log(
+          `\nNext steps:\n  cd ${name}\n  ${pm} install\n  ${pm} run dev\n`,
+        );
+      }
     } catch (e) {
       console.error(`Init failed: ${toErrorMessage(e)}`);
       process.exit(1);

@@ -4,6 +4,7 @@ import { networkInterfaces } from "node:os";
 import { pathToFileURL } from "node:url";
 import { Command } from "commander";
 import { toErrorMessage } from "@couch-kit/core";
+import { renderTerminalQr } from "../qr";
 
 function isLinkLocalIpv4(address: string): boolean {
   return address.startsWith("169.254.");
@@ -105,93 +106,119 @@ export function listeningPort(server: {
   return undefined;
 }
 
+/** Formats the LAN banner and optional terminal QR code for `couch-kit dev`. */
+export function formatLanOutput(lanUrl: string, showQr: boolean): string {
+  const lines = [`  LAN:     ${lanUrl}`];
+  if (showQr) {
+    lines.push("");
+    for (const line of renderTerminalQr(lanUrl).split("\n")) {
+      lines.push(`  ${line}`);
+    }
+    lines.push("", "  Scan QR or open LAN URL on your mobile device");
+  } else {
+    lines.push("", "  Open LAN URL on your mobile device");
+  }
+  return lines.join("\n");
+}
+
 export const dev = new Command("dev")
   .description("Start development server with LAN access for mobile testing")
   .option("-p, --port <port>", "Port number", "5173")
   .option("--no-host", "Listen on localhost only (default: expose to LAN)")
   .option("--open", "Open browser automatically", false)
-  .action(async (options: { port: string; host: boolean; open: boolean }) => {
-    try {
-      const port = Number(options.port);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        console.error(`Error: Invalid port "${options.port}"`);
-        process.exit(1);
-        return;
-      }
-      const cwd = process.cwd();
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let vite: any;
-      const projectVite = findProjectVite(cwd);
+  .option("--no-qr", "Suppress terminal QR code output")
+  .action(
+    async (options: {
+      port: string;
+      host: boolean;
+      open: boolean;
+      qr: boolean;
+    }) => {
       try {
-        // Vite is a dependency of the project, not of the CLI: load the
-        // project's copy, falling back to one next to the CLI.
-        const specifier = projectVite
-          ? pathToFileURL(projectVite).href
-          : "vite";
-        vite = await import(specifier);
-      } catch (error) {
-        const code =
-          error && typeof error === "object" && "code" in error
-            ? (error as { code?: unknown }).code
-            : undefined;
-        if (projectVite === null || code === "ERR_MODULE_NOT_FOUND") {
-          console.error("Error: Vite is not installed. Run: bun add -d vite");
-        } else {
-          console.error(
-            `Error: Failed to load Vite from ${projectVite}: ${toErrorMessage(error)}`,
+        const port = Number(options.port);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          console.error(`Error: Invalid port "${options.port}"`);
+          process.exit(1);
+          return;
+        }
+        const cwd = process.cwd();
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let vite: any;
+        const projectVite = findProjectVite(cwd);
+        try {
+          // Vite is a dependency of the project, not of the CLI: load the
+          // project's copy, falling back to one next to the CLI.
+          const specifier = projectVite
+            ? pathToFileURL(projectVite).href
+            : "vite";
+          vite = await import(specifier);
+        } catch (error) {
+          const code =
+            error && typeof error === "object" && "code" in error
+              ? (error as { code?: unknown }).code
+              : undefined;
+          if (projectVite === null || code === "ERR_MODULE_NOT_FOUND") {
+            console.error("Error: Vite is not installed. Run: bun add -d vite");
+          } else {
+            console.error(
+              `Error: Failed to load Vite from ${projectVite}: ${toErrorMessage(error)}`,
+            );
+          }
+          process.exit(1);
+          return;
+        }
+
+        const lanIp = getLanIp();
+
+        console.log("Starting Couch Kit dev server...\n");
+
+        const server = await vite.createServer({
+          root: cwd,
+          server: {
+            port,
+            host: options.host ? "0.0.0.0" : "localhost",
+            open: options.open,
+          },
+          // No configFile: Vite finds vite.config.{ts,js,mjs,...} itself.
+        });
+
+        await server.listen();
+
+        let shuttingDown = false;
+        const shutdown = async () => {
+          if (shuttingDown) return;
+          shuttingDown = true;
+          try {
+            await server.close?.();
+          } finally {
+            process.exit(0);
+          }
+        };
+        process.once("SIGINT", shutdown);
+        process.once("SIGTERM", shutdown);
+
+        // Vite moves to the next free port when the requested one is taken, so
+        // report the port it actually bound: phones need the real URL.
+        const boundPort = listeningPort(server) ?? port;
+        if (boundPort !== port) {
+          console.log(
+            `  Port ${port} is in use; using ${boundPort} instead.\n`,
           );
         }
-        process.exit(1);
-        return;
-      }
 
-      const lanIp = getLanIp();
+        console.log(`  Local:   http://localhost:${boundPort}/`);
 
-      console.log("Starting Couch Kit dev server...\n");
-
-      const server = await vite.createServer({
-        root: cwd,
-        server: {
-          port,
-          host: options.host ? "0.0.0.0" : "localhost",
-          open: options.open,
-        },
-        // No configFile: Vite finds vite.config.{ts,js,mjs,...} itself.
-      });
-
-      await server.listen();
-
-      let shuttingDown = false;
-      const shutdown = async () => {
-        if (shuttingDown) return;
-        shuttingDown = true;
-        try {
-          await server.close?.();
-        } finally {
-          process.exit(0);
+        if (lanIp && options.host) {
+          console.log(
+            formatLanOutput(`http://${lanIp}:${boundPort}/`, options.qr),
+          );
         }
-      };
-      process.once("SIGINT", shutdown);
-      process.once("SIGTERM", shutdown);
 
-      // Vite moves to the next free port when the requested one is taken, so
-      // report the port it actually bound: phones need the real URL.
-      const boundPort = listeningPort(server) ?? port;
-      if (boundPort !== port) {
-        console.log(`  Port ${port} is in use; using ${boundPort} instead.\n`);
+        console.log("\n  Press Ctrl+C to stop\n");
+      } catch (error) {
+        console.error(`Error: ${toErrorMessage(error)}`);
+        process.exit(1);
       }
-
-      console.log(`  Local:   http://localhost:${boundPort}/`);
-
-      if (lanIp && options.host) {
-        console.log(`  LAN:     http://${lanIp}:${boundPort}/`);
-        console.log(`\n  Scan QR or open LAN URL on your mobile device`);
-      }
-
-      console.log("\n  Press Ctrl+C to stop\n");
-    } catch (error) {
-      console.error(`Error: ${toErrorMessage(error)}`);
-      process.exit(1);
-    }
-  });
+    },
+  );
