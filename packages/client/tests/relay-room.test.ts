@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeRoomCode, describeRelayError } from "../src/relay-room";
+import { ErrorCodes, normalizeRoomCode, describeRelayError } from "../src";
 import { RelayErrorCodes } from "../src/relay-protocol";
 
 describe("normalizeRoomCode", () => {
@@ -41,5 +41,10 @@ describe("describeRelayError", () => {
     for (const code of Object.values(RelayErrorCodes)) {
       expect(describeRelayError(code)).toBeTruthy();
     }
+  });
+
+  test("explains terminal host admission and kick errors", () => {
+    expect(describeRelayError(ErrorCodes.JOIN_REJECTED)).toBeTruthy();
+    expect(describeRelayError(ErrorCodes.KICKED)).toBeTruthy();
   });
 });

@@ -767,4 +767,56 @@ describe("RelayDisplayProvider and useRelayDisplay", () => {
     expect(display().roomCode).toBe("STR99");
     expect(display().status).toBe("open");
   });
+
+  test("exposes stable kickPlayer from useRelayDisplayHost and useRelayDisplay", async () => {
+    let kickedBeforeMount: boolean | null = null;
+    function KickObserver() {
+      const { kickPlayer } = useRelayDisplay<TestState, TestAction>();
+      if (kickedBeforeMount === null) {
+        kickedBeforeMount = kickPlayer("nobody");
+      }
+      return null;
+    }
+
+    let latest!: RelayDisplayHostResult<TestState, TestAction>;
+    function Capture() {
+      latest = useRelayDisplay<TestState, TestAction>();
+      return null;
+    }
+
+    render(
+      <RelayDisplayProvider config={baseOptions({ roomId: "ROOM" })}>
+        <KickObserver />
+        <Capture />
+      </RelayDisplayProvider>,
+    );
+
+    expect(kickedBeforeMount).toBe(false);
+    const firstKickFn = latest.kickPlayer;
+
+    const ws = MockWebSocket.last!;
+    await act(async () => {
+      ws.open();
+      ws.fromServer({
+        type: RelayMessageTypes.ROOM_CREATED,
+        roomId: "ROOM",
+        peerId: "h",
+      });
+      await joinPeer(ws, "p1");
+    });
+
+    const playerIds = Object.keys(latest.state.players);
+    expect(playerIds).toHaveLength(1);
+    const playerId = playerIds[0]!;
+
+    let removed = false;
+    act(() => {
+      removed = latest.kickPlayer(playerId, "Host removed you");
+    });
+
+    expect(removed).toBe(true);
+    expect(latest.kickPlayer).toBe(firstKickFn);
+    expect(latest.state.players[playerId]).toBeUndefined();
+    expect(latest.kickPlayer(playerId)).toBe(false);
+  });
 });

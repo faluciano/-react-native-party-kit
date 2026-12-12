@@ -1,3 +1,4 @@
+import { ErrorCodes } from "@couch-kit/core";
 import { RelayErrorCodes } from "./relay-protocol";
 
 /**
@@ -9,8 +10,9 @@ export function normalizeRoomCode(input: string): string {
 }
 
 /**
- * Human-readable explanation for a relay failure, or `null` if the reason is
- * unknown (an ordinary network drop, say, which the client will retry).
+ * Human-readable explanation for a terminal relay or host failure, or `null` if
+ * the reason is unknown (an ordinary network drop, say, which the client will
+ * retry).
  *
  * Pass `disconnectReason` from `useGameClient` or `GameClient.getSnapshot()`.
  */
@@ -20,6 +22,10 @@ export function describeRelayError(reason: string | null): string | null {
       return "That room isn't open. Check the code on the screen.";
     case RelayErrorCodes.ROOM_FULL:
       return "That room is full.";
+    case ErrorCodes.JOIN_REJECTED:
+      return "Unable to join this game.";
+    case ErrorCodes.KICKED:
+      return "You were removed from the game.";
     case RelayErrorCodes.HOST_LEFT:
       return "The host screen closed, so this game has ended.";
     case RelayErrorCodes.RATE_LIMITED:
