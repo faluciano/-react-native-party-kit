@@ -1032,3 +1032,62 @@ describe("resuming after a dropped connection", () => {
     host.stop();
   });
 });
+
+describe("updateConfig", () => {
+  test("updates reducer and callbacks in place without recreating the socket", async () => {
+    const firstCodes: string[] = [];
+    const secondCodes: string[] = [];
+    const firstStatuses: RelayDisplayStatus[] = [];
+    const secondStatuses: RelayDisplayStatus[] = [];
+    const secondErrors: Error[] = [];
+
+    const host = new RelayDisplayHost<TestState, TestAction>({
+      url: "wss://relay.test",
+      reducer,
+      initialState,
+      stateThrottleMs: 1,
+      onRoomCode: (code) => firstCodes.push(code),
+      onStatusChange: (status) => firstStatuses.push(status),
+    });
+    const ws = MockWebSocket.last!;
+    ws.open();
+
+    const addTen = (state: TestState, action: { type: string }): TestState =>
+      action.type === "BUMP" ? { ...state, score: state.score + 10 } : state;
+
+    host.updateConfig({
+      url: "wss://relay.test",
+      reducer: addTen,
+      initialState,
+      onRoomCode: (code) => secondCodes.push(code),
+      onStatusChange: (status) => secondStatuses.push(status),
+      onError: (err) => secondErrors.push(err),
+    });
+
+    expect(MockWebSocket.all).toHaveLength(1);
+
+    ws.fromServer({
+      type: RelayMessageTypes.ROOM_CREATED,
+      roomId: "LIVE42",
+      peerId: "h",
+    });
+    host.dispatch({ type: "BUMP" });
+    ws.fromServer({
+      type: RelayMessageTypes.ERROR,
+      code: RelayErrorCodes.RATE_LIMITED,
+      message: "slow down",
+    });
+
+    expect(firstCodes).toEqual([]);
+    expect(secondCodes).toEqual(["LIVE42"]);
+    expect(firstStatuses).toEqual([]);
+    expect(secondStatuses).toEqual(["open"]);
+    expect(host.getState().score).toBe(10);
+    expect(secondErrors).toHaveLength(1);
+    expect((secondErrors[0] as RelayError).code).toBe(
+      RelayErrorCodes.RATE_LIMITED,
+    );
+
+    host.stop();
+  });
+});

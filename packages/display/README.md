@@ -15,8 +15,10 @@ a game hosted in a browser tab.
 
 - The display owns the game; the relay only routes opaque envelopes by room code,
   so **one relay deployment serves every game** you build.
-- Framework-agnostic (no React dependency): subscribe with `subscribe` /
-  `getState` from any UI, e.g. React's `useSyncExternalStore`.
+- Framework-agnostic root entry (`@couch-kit/display`, zero React dependency):
+  subscribe with `subscribe` / `getState` from any UI.
+- Optional React 18+ bindings at `@couch-kit/display/react`
+  (`useRelayDisplayHost`, `RelayDisplayProvider`, `useRelayDisplay`).
 
 ## Install
 
@@ -104,7 +106,104 @@ Instance members:
   room is gone.
 - `subscribeActions(listener)` — every action the runtime reduces, from any
   source; pass the host to `useActionRecorder({ source })` to record sessions.
+- `updateConfig(options)` — update callbacks, `reducer`, `project`,
+  `authorizeAction`, and runtime timing/limit options in place without
+  reconnecting or resetting state.
 - `stop()` — tear down the runtime and close the relay socket.
+
+## React (`@couch-kit/display/react`)
+
+For React 18+ browser displays, import the hook or provider from the optional
+`@couch-kit/display/react` subpath. The root `@couch-kit/display` entry remains
+framework-agnostic with no React import.
+
+### Hook: `useRelayDisplayHost`
+
+```tsx
+import { useRelayDisplayHost } from "@couch-kit/display/react";
+import { gameReducer, initialState } from "./shared";
+
+function DisplayApp() {
+  const { state, dispatch, roomCode, status, error } = useRelayDisplayHost({
+    url: "wss://your-relay.example.com",
+    reducer: gameReducer,
+    initialState,
+  });
+
+  if (status === "closed") {
+    return <p>Room ended: {error?.message}</p>;
+  }
+
+  return (
+    <main>
+      <p>Room code: {roomCode ?? "Connecting..."}</p>
+      <button onClick={() => dispatch({ type: "START" })}>Start</button>
+      <pre>{JSON.stringify(state.players, null, 2)}</pre>
+    </main>
+  );
+}
+```
+
+`useRelayDisplayHost(options)` accepts the same `RelayDisplayHostOptions` as
+`new RelayDisplayHost(options)` and returns:
+
+| Field              | Description                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `state`            | Current authoritative game state (subscribed via `useSyncExternalStore`)                                |
+| `dispatch`         | Stable host-side dispatch function                                                                      |
+| `roomCode`         | Room code phones join with, or `null` until the relay assigns one                                       |
+| `status`           | Current `RelayDisplayStatus` (`connecting` \| `open` \| `reconnecting` \| `closed`)                     |
+| `error`            | Latest error reported through `onError`, cleared when the connection opens or begins reconnecting       |
+| `getState`         | Stable reader for canonical state without waiting for a re-render                                       |
+| `subscribeActions` | Stable action-log subscriber; pass the hook result straight to `useActionRecorder({ source })`          |
+| `host`             | Underlying `RelayDisplayHost` instance once mounted, or `null` before mount                             |
+
+### Provider: `RelayDisplayProvider` & `useRelayDisplay`
+
+Matches the ergonomics of `GameHostProvider` / `useGameHost` in
+`@couch-kit/host`:
+
+```tsx
+import {
+  RelayDisplayProvider,
+  useRelayDisplay,
+} from "@couch-kit/display/react";
+import { gameReducer, initialState, type GameAction, type GameState } from "./shared";
+
+function Scoreboard() {
+  const { state, dispatch, roomCode, status } = useRelayDisplay<
+    GameState,
+    GameAction
+  >();
+  // ...
+}
+
+export function App() {
+  return (
+    <RelayDisplayProvider
+      config={{
+        url: "wss://your-relay.example.com",
+        reducer: gameReducer,
+        initialState,
+      }}
+    >
+      <Scoreboard />
+    </RelayDisplayProvider>
+  );
+}
+```
+
+### Lifecycle & live config updates
+
+- **React `StrictMode` safe**: the WebSocket is opened inside an effect and
+  closed with code `1000` on teardown, so StrictMode's double-mount leaves no
+  leaked socket or room.
+- **No reconnect on re-render**: inline callbacks (`onRoomCode`,
+  `onStatusChange`, `onError`, `onPlayerJoined`, `onPlayerLeft`,
+  `onPlayerAssetsLoaded`), `reducer`, `project`, `authorizeAction`,
+  `stateThrottleMs`, `disconnectTimeout`, `maxPlayers`, and `debug` update in
+  place via `updateConfig`. Only changing `url`, `roomId`, or `resume` tears
+  down and recreates the room.
 
 ### When the relay connection drops
 
