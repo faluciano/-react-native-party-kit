@@ -90,7 +90,40 @@ export interface GameRuntimeTransport {
    * rather than one per player.
    */
   sendMany?(entries: readonly AddressedMessage[]): void;
+  /**
+   * Closes a client connection from the host side (for example, after
+   * {@link GameHostRuntime.kickPlayer}).
+   *
+   * Optional: transports that cannot directly close an individual client
+   * socket may omit it; the runtime still sends `KICKED`, detaches the
+   * connection from state updates, and rejects further actions from it.
+   */
+  disconnect?(connectionId: string, reason?: string): void;
 }
+
+/** Context passed to {@link CanJoin} when evaluating an incoming `JOIN`. */
+export interface JoinContext {
+  playerId: string;
+  name: string;
+  avatar?: string;
+  isReconnect: boolean;
+}
+
+/**
+ * A game's rule for admitting or refusing a player's `JOIN`.
+ *
+ * Runs after secret validation and `maxPlayers`, with the player's derived
+ * `playerId`, sanitized `name`/`avatar`, and whether they already have a seat
+ * in `state.players` (`isReconnect`). Return `true` to admit the player, or
+ * `{ reject: reason }` to refuse them with `ErrorCodes.JOIN_REJECTED`.
+ *
+ * Fails closed: a hook that throws or returns anything other than `true`
+ * refuses the join and reports through `onError`.
+ */
+export type CanJoin<S extends IGameState> = (
+  state: S,
+  info: JoinContext,
+) => true | { reject: string };
 
 /**
  * Receives every action the runtime reduces: host dispatches, player actions
@@ -105,6 +138,7 @@ export type RuntimeActionListener<S extends IGameState, A extends IAction> = (
 export interface GameHostRuntimeConfig<
   S extends IGameState,
   A extends IAction,
+  V = unknown,
 > {
   initialState: S;
   reducer: GameReducer<S, A>;
@@ -127,7 +161,7 @@ export interface GameHostRuntimeConfig<
    * @param state - Current authoritative state.
    * @param playerId - Player the projection is for.
    */
-  project?: (state: S, playerId: string) => unknown;
+  project?: (state: S, playerId: string) => V;
   /**
    * The game's rule for player actions: return the action to apply (possibly
    * rewritten) or `{ reject: reason }`. See {@link AuthorizeAction}.
@@ -137,6 +171,13 @@ export interface GameHostRuntimeConfig<
    * payload are the reducer's to police.
    */
   authorizeAction?: AuthorizeAction<S, A>;
+  /**
+   * The game's rule for admitting or refusing a player's `JOIN`. See
+   * {@link CanJoin}.
+   *
+   * Without it, any valid `JOIN` within `maxPlayers` is admitted.
+   */
+  canJoin?: CanJoin<S>;
   debug?: boolean;
   /** Timeout before a disconnected player is permanently removed. */
   disconnectTimeout?: number;
@@ -166,8 +207,12 @@ export interface GameHostRuntimeConfig<
  * Owns the canonical game state and protocol lifecycle independently of React
  * Native, WebSockets, or any future WebRTC transport.
  */
-export class GameHostRuntime<S extends IGameState, A extends IAction> {
-  private config: GameHostRuntimeConfig<S, A>;
+export class GameHostRuntime<
+  S extends IGameState,
+  A extends IAction,
+  V = unknown,
+> {
+  private config: GameHostRuntimeConfig<S, A, V>;
   private reducer: GameReducer<S, A | InternalAction<S>>;
   private state: S;
   private transport: GameRuntimeTransport | null;
@@ -202,7 +247,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   private nextConnectionGeneration = 1;
 
   constructor(
-    config: GameHostRuntimeConfig<S, A>,
+    config: GameHostRuntimeConfig<S, A, V>,
     transport: GameRuntimeTransport | null = null,
   ) {
     this.config = config;
@@ -273,7 +318,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
    * Updates callbacks, the reducer and timing options while preserving state.
    * `initialState` is only read by the constructor and is ignored here.
    */
-  updateConfig(config: GameHostRuntimeConfig<S, A>): void {
+  updateConfig(config: GameHostRuntimeConfig<S, A, V>): void {
     // A new reducer reference (Fast Refresh, or one that closes over props)
     // takes effect for the next action instead of being silently dropped.
     if (config.reducer !== this.config.reducer) {
@@ -288,6 +333,63 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   /** Dispatches a trusted action originating from the host display. */
   readonly dispatch = (action: A): void => {
     this.applyAction(action);
+  };
+
+  /**
+   * Removes a player from the game immediately.
+   *
+   * If the player has an active connection, sends an `ERROR` with
+   * {@link ErrorCodes.KICKED}, detaches them from state broadcasts, asks the
+   * transport to close their connection, and invokes `onPlayerLeft`. Any
+   * pending disconnect removal timer is cancelled, and `__PLAYER_REMOVED__` is
+   * dispatched immediately.
+   *
+   * @returns `true` if the player was in `state.players` and removed, `false` otherwise.
+   */
+  readonly kickPlayer = (playerId: string, reason?: string): boolean => {
+    if (!this.state.players[playerId]) return false;
+
+    let orphanedSecret: string | undefined;
+    if (this.orphanedPlayers.length > 0) {
+      const remaining: { playerId: string; secret: string }[] = [];
+      for (const entry of this.orphanedPlayers) {
+        if (entry.playerId === playerId) {
+          orphanedSecret = entry.secret;
+        } else {
+          remaining.push(entry);
+        }
+      }
+      this.orphanedPlayers = remaining;
+    }
+
+    const { connectionId } = this.sessionManager.removePlayer(
+      playerId,
+      orphanedSecret,
+    );
+
+    if (connectionId !== undefined) {
+      this.send(connectionId, {
+        type: MessageTypes.ERROR,
+        payload: {
+          code: ErrorCodes.KICKED,
+          message: reason ?? "Removed from the game",
+        },
+      });
+      this.joinedConnections.delete(connectionId);
+      this.lastSentViews.delete(connectionId);
+    }
+
+    this.applyAction({
+      type: InternalActionTypes.PLAYER_REMOVED,
+      payload: { playerId },
+    } as InternalAction<S>);
+
+    if (connectionId !== undefined) {
+      this.transport?.disconnect?.(connectionId, reason);
+      this.notifyPlayerLeft(playerId);
+    }
+
+    return true;
   };
 
   /** Records a newly opened transport connection for optional debug logging. */
@@ -400,11 +502,13 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
             return;
           }
 
+          const isExistingPlayer = Boolean(this.state.players[hashedId]);
+
           // A new player, and the game is full. Players who left but may still
           // come back count: their seats are what keeps the state bounded.
           const maxPlayers = this.config.maxPlayers ?? DEFAULT_MAX_PLAYERS;
           if (
-            !this.state.players[hashedId] &&
+            !isExistingPlayer &&
             Object.keys(this.state.players).length >= maxPlayers
           ) {
             this.send(connectionId, {
@@ -412,6 +516,25 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
               payload: {
                 code: ErrorCodes.ROOM_FULL,
                 message: "This game is full",
+              },
+            });
+            return;
+          }
+
+          const admission = this.evaluateCanJoin({
+            playerId: hashedId,
+            name: joinPayload.name,
+            ...(joinPayload.avatar !== undefined
+              ? { avatar: joinPayload.avatar }
+              : {}),
+            isReconnect: isExistingPlayer,
+          });
+          if (admission !== true) {
+            this.send(connectionId, {
+              type: MessageTypes.ERROR,
+              payload: {
+                code: ErrorCodes.JOIN_REJECTED,
+                message: admission.reject,
               },
             });
             return;
@@ -687,6 +810,44 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
   }
 
   /**
+   * Runs the game's `canJoin`, failing closed. Throws or non-`true` return
+   * values refuse the join without registering a session.
+   */
+  private evaluateCanJoin(info: JoinContext): true | { reject: string } {
+    const canJoin = this.config.canJoin;
+    if (!canJoin) return true;
+
+    let result: unknown;
+    try {
+      result = canJoin(this.state, info);
+    } catch (error) {
+      const cause = toError(error);
+      this.notifyError(
+        new Error(`canJoin failed for "${info.playerId}": ${cause.message}`, {
+          cause,
+        }),
+      );
+      return { reject: "Join rejected" };
+    }
+
+    if (result === true) return true;
+    if (
+      typeof result === "object" &&
+      result !== null &&
+      typeof (result as { reject?: unknown }).reject === "string"
+    ) {
+      return { reject: (result as { reject: string }).reject };
+    }
+
+    this.notifyError(
+      new Error(
+        `canJoin returned neither true nor { reject } for "${info.playerId}"`,
+      ),
+    );
+    return { reject: "Join rejected" };
+  }
+
+  /**
    * Runs the game's `authorizeAction`, failing closed. The result is
    * re-stamped with the sender's ID, so a hook cannot (even by mistake) make
    * one player's action count as another's.
@@ -796,7 +957,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
    * What `playerId` is allowed to see. Identity unless a projection is
    * configured, so games without hidden information are unaffected.
    */
-  private viewFor(playerId: string): unknown {
+  private viewFor(playerId: string): S | V {
     const project = this.config.project;
     return project ? project(this.state, playerId) : this.state;
   }
@@ -825,7 +986,7 @@ export class GameHostRuntime<S extends IGameState, A extends IAction> {
    * is remembered as sent, so the broadcast the join itself triggers does not
    * deliver the same view a second time.
    */
-  private welcomeView(connectionId: string, playerId: string): unknown {
+  private welcomeView(connectionId: string, playerId: string): S | V {
     const view = this.viewFor(playerId);
     if (this.config.project) this.sameAsLastSent(connectionId, view);
     return view;

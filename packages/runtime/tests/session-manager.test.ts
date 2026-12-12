@@ -246,4 +246,83 @@ describe("runtime HostSessionManager", () => {
     expect(manager.getPlayerIdForSocket("socket-1")).toBeUndefined();
     expect(manager.getSocketIdForSecret(secret)).toBeUndefined();
   });
+
+  test("removePlayer clears active and superseded sockets for a connected player", async () => {
+    const { manager } = createManager();
+    const secret = "secret-a";
+    const first = await manager.handleJoin<TestState>(
+      "socket-1",
+      { name: "Alice", secret },
+      {},
+    );
+    await manager.handleJoin<TestState>(
+      "socket-2",
+      { name: "Alice", secret },
+      { [first.playerId]: createPlayer(first.playerId, true) },
+    );
+
+    const removed = manager.removePlayer(first.playerId);
+
+    expect(removed).toEqual({ connectionId: "socket-2" });
+    expect(manager.getPlayerIdForSocket("socket-1")).toBeUndefined();
+    expect(manager.getPlayerIdForSocket("socket-2")).toBeUndefined();
+    expect(manager.getSocketIdForSecret(secret)).toBeUndefined();
+    expect(manager.handleDisconnect<TestState>("socket-1")).toEqual({
+      kind: "unknown",
+    });
+    expect(manager.handleDisconnect<TestState>("socket-2")).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  test("removePlayer cancels pending removal timers and clears secret mappings", async () => {
+    const { manager, scheduler } = createManager();
+    const secret = "secret-a";
+    const joined = await manager.handleJoin<TestState>(
+      "socket-1",
+      { name: "Alice", secret },
+      {},
+    );
+    const disconnect = manager.handleDisconnect<TestState>("socket-1");
+    expect(disconnect.kind).toBe("left");
+    if (disconnect.kind !== "left") return;
+
+    const removedCallbacks: string[] = [];
+    manager.scheduleRemoval(
+      disconnect.playerId,
+      disconnect.secret,
+      (playerId) => {
+        removedCallbacks.push(playerId);
+      },
+    );
+    expect(manager.hasPendingRemoval(joined.playerId)).toBe(true);
+
+    const result = manager.removePlayer(joined.playerId);
+
+    expect(result).toEqual({ connectionId: undefined });
+    expect(manager.hasPendingRemoval(joined.playerId)).toBe(false);
+    expect(scheduler.tasks.size).toBe(0);
+    expect(manager.getSocketIdForSecret(secret)).toBeUndefined();
+    expect(removedCallbacks).toEqual([]);
+  });
+
+  test("removePlayer clears a known orphaned secret and ignores unknown players", async () => {
+    const { manager } = createManager();
+    const secret = "secret-a";
+    const joined = await manager.handleJoin<TestState>(
+      "socket-1",
+      { name: "Alice", secret },
+      {},
+    );
+    manager.handleDisconnect<TestState>("socket-1");
+
+    expect(manager.getSocketIdForSecret(secret)).toBe("socket-1");
+    expect(manager.removePlayer(joined.playerId, secret)).toEqual({
+      connectionId: undefined,
+    });
+    expect(manager.getSocketIdForSecret(secret)).toBeUndefined();
+    expect(manager.removePlayer("nonexistent")).toEqual({
+      connectionId: undefined,
+    });
+  });
 });

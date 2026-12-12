@@ -393,6 +393,17 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
     }
   }
 
+  /**
+   * Closes a specific client connection cleanly.
+   * Silently ignores unknown socket IDs and close errors.
+   */
+  public disconnect(socketId: string, reason?: string): void {
+    const client = this.clients.get(socketId);
+    if (!client) return;
+    this.clients.delete(socketId);
+    void closeQuietly(client.ws, 1000, reason ?? "Disconnected by host");
+  }
+
   /** Returns the number of currently connected clients. */
   public get clientCount(): number {
     return this.clients.size;

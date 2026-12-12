@@ -223,6 +223,40 @@ export class HostSessionManager<TTimer = ReturnType<typeof setTimeout>> {
     }
   }
 
+  /**
+   * Permanently removes a player's session mappings and cancels any pending
+   * disconnect removal timer. Returns the player's active connection ID if
+   * they were currently connected.
+   */
+  removePlayer(
+    playerId: string,
+    knownSecret?: string,
+  ): { connectionId?: string } {
+    const pending = this.cleanupTimers.get(playerId);
+    if (pending) {
+      this.scheduler.clearTimeout(pending.timer);
+      this.cleanupTimers.delete(playerId);
+      this.sessions.delete(pending.secret);
+    }
+    if (knownSecret !== undefined) {
+      this.sessions.delete(knownSecret);
+    }
+
+    let connectionId: string | undefined;
+    for (const [socketId, mappedPlayerId] of this.socketIdToPlayerId) {
+      if (mappedPlayerId !== playerId) continue;
+      const secret = this.reverseMap.get(socketId);
+      if (secret && this.sessions.get(secret) === socketId) {
+        connectionId = socketId;
+        this.sessions.delete(secret);
+      }
+      this.socketIdToPlayerId.delete(socketId);
+      this.reverseMap.delete(socketId);
+    }
+
+    return { connectionId };
+  }
+
   getSocketIdForSecret(secret: string): string | undefined {
     return this.sessions.get(secret);
   }

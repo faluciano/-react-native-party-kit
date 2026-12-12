@@ -53,6 +53,10 @@ export const ErrorCodes = {
   INVALID_SECRET: "INVALID_SECRET",
   ALREADY_JOINED: "ALREADY_JOINED",
   JOIN_FAILED: "JOIN_FAILED",
+  /** A game's `canJoin` hook refused the player's JOIN. */
+  JOIN_REJECTED: "JOIN_REJECTED",
+  /** The host removed the player from the game (`kickPlayer`). */
+  KICKED: "KICKED",
   /** Internal action types, or a game's `authorizeAction` said no. */
   FORBIDDEN_ACTION: "FORBIDDEN_ACTION",
   NOT_JOINED: "NOT_JOINED",
