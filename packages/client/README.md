@@ -110,8 +110,9 @@ Take `relayUrl` from build config, not from the page URL. A relay named in a lin
 ### Relay helpers
 
 - `useRelayRoom()`: `{ roomId, setRoomId, clearRoomId }`. The room code from `?room=` in the page URL; `setRoomId(code)` joins a typed code and writes it to the URL, `clearRoomId()` leaves the room (back to the join screen).
-- `describeRelayError(disconnectReason)`: a sentence for the player when the relay ended the session for good (wrong or expired code, full room, host left), or `null` for an ordinary drop that is being retried.
+- `describeRelayError(disconnectReason)`: a sentence for the player when the relay or host ended the session for good (wrong or expired code, full room, join rejected, kicked, host left), or `null` for an ordinary drop that is being retried.
 - `RelayErrorCodes`: the relay's codes, as `disconnectReason` reports them (`ROOM_NOT_FOUND`, `ROOM_FULL`, `HOST_LEFT`, `RATE_LIMITED`, …).
+- `ErrorCodes`: re-exported from `@couch-kit/core` for checking host errors in `onError` and terminal host `disconnectReason` values (`ROOM_FULL`, `JOIN_REJECTED`, `KICKED`).
 - `ClientActionErrorCodes`: the codes `sendActionWithResult` adds when the host never answered: `NOT_CONNECTED`, `DISCONNECTED`, `NO_RESULT`.
 - `ConnectableAutoTransport`: the type of a `createAutoTransport()` result once `kind: "none"` is ruled out; use it for a prop that receives the transport.
 - A missing relay `url` throws `relay url is required …` when the transport is created, rather than failing later on `undefined`.

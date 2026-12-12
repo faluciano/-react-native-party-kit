@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { HostMessage, IGameState } from "@couch-kit/core";
 import {
+  ErrorCodes,
   GameClient,
   TransportReadyState,
   ClientActionErrorCodes,
   type ClientConfig,
   type ClientTransport,
+  type ErrorCode,
   type GameClientSnapshot,
 } from "../src/core";
 
@@ -597,5 +599,62 @@ describe("GameClient (headless, no React)", () => {
     expect(slow.transports[0].closeCalled).toBe(true);
     expect(slow.transports.length).toBeGreaterThanOrEqual(2);
     slow.client.destroy();
+  });
+
+  test("treats JOIN_REJECTED and KICKED as final host errors without reconnecting", async () => {
+    // JOIN_REJECTED: reports custom message, closes for good, never retries
+    const rejectedErrors: { code: string; message: string }[] = [];
+    const rejected = createClient({
+      timeSync: false,
+      onError: (e) => rejectedErrors.push(e),
+    });
+    rejected.transports[0].open();
+    const joinRejectedCode: ErrorCode = ErrorCodes.JOIN_REJECTED;
+    rejected.transports[0].receive({
+      type: "ERROR",
+      payload: { code: joinRejectedCode, message: "Game already started" },
+    });
+    await wait(30);
+    expect(rejectedErrors).toEqual([
+      { code: ErrorCodes.JOIN_REJECTED, message: "Game already started" },
+    ]);
+    expect(rejected.transports[0].closeCalled).toBe(true);
+    expect(rejected.transports).toHaveLength(1);
+    expect(rejected.client.getSnapshot()).toMatchObject({
+      status: "disconnected",
+      playerId: null,
+      disconnectReason: ErrorCodes.JOIN_REJECTED,
+    });
+    rejected.client.destroy();
+
+    // KICKED: closes for good, clears playerId, and ignores the host's 1000 close
+    const kickedErrors: { code: string; message: string }[] = [];
+    const kicked = createClient({
+      timeSync: false,
+      onError: (e) => kickedErrors.push(e),
+    });
+    kicked.transports[0].open();
+    kicked.transports[0].receive(welcome(2));
+    expect(kicked.client.getSnapshot().playerId).toBe("player-1");
+
+    kicked.transports[0].receive({
+      type: "ERROR",
+      payload: { code: ErrorCodes.KICKED, message: "Removed by host" },
+    });
+    // Even if the host immediately closes the socket with code 1000, the client
+    // must NOT treat it as a recoverable drop and rejoin.
+    kicked.transports[0].drop(1000, "Removed by host");
+    await wait(30);
+    expect(kickedErrors).toEqual([
+      { code: ErrorCodes.KICKED, message: "Removed by host" },
+    ]);
+    expect(kicked.transports[0].closeCalled).toBe(true);
+    expect(kicked.transports).toHaveLength(1);
+    expect(kicked.client.getSnapshot()).toMatchObject({
+      status: "disconnected",
+      playerId: null,
+      disconnectReason: ErrorCodes.KICKED,
+    });
+    kicked.client.destroy();
   });
 });

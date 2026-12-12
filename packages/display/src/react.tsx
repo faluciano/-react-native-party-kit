@@ -13,21 +13,36 @@ import type { IAction, IGameState } from "@couch-kit/core";
 import type { RuntimeActionListener } from "@couch-kit/runtime";
 import {
   RelayDisplayHost,
+  type CanJoin,
+  type JoinContext,
   type RelayDisplayHostOptions,
   type RelayDisplayStatus,
 } from "./relay-display-host.js";
 
-export type { RelayDisplayHostOptions, RelayDisplayStatus };
+export type {
+  CanJoin,
+  JoinContext,
+  RelayDisplayHostOptions,
+  RelayDisplayStatus,
+};
 
 /** Value returned by {@link useRelayDisplayHost} and {@link useRelayDisplay}. */
 export interface RelayDisplayHostResult<
   S extends IGameState,
   A extends IAction,
+  V = unknown,
 > {
   /** Authoritative game state, subscribed via `useSyncExternalStore`. */
   state: S;
   /** Dispatches a trusted action originating from the host display. */
   dispatch: (action: A) => void;
+  /**
+   * Removes a player from the game immediately, notifying their active
+   * connection with `KICKED` and dispatching `__PLAYER_REMOVED__`. Returns
+   * `false` if the host is not mounted yet or the player is not in
+   * `state.players`.
+   */
+  kickPlayer: (playerId: string, reason?: string) => boolean;
   /**
    * Room code phones join with, or `null` until the relay confirms the room.
    */
@@ -51,16 +66,17 @@ export interface RelayDisplayHostResult<
    * Underlying {@link RelayDisplayHost} instance once mounted, or `null`
    * before mount.
    */
-  host: RelayDisplayHost<S, A> | null;
+  host: RelayDisplayHost<S, A, V> | null;
 }
 
 /** Props for {@link RelayDisplayProvider}. */
 export interface RelayDisplayProviderProps<
   S extends IGameState,
   A extends IAction,
+  V = unknown,
 > {
   children: ReactNode;
-  config: RelayDisplayHostOptions<S, A>;
+  config: RelayDisplayHostOptions<S, A, V>;
 }
 
 interface ActionSubscription<S extends IGameState, A extends IAction> {
@@ -79,6 +95,7 @@ function noop(): void {}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const RelayDisplayContext = createContext<RelayDisplayHostResult<
   any,
+  any,
   any
 > | null>(null);
 
@@ -88,22 +105,25 @@ const RelayDisplayContext = createContext<RelayDisplayHostResult<
  *
  * - Safe under React 18/19 `StrictMode`: the WebSocket is created in an effect
  *   and cleanly stopped on teardown so no socket or room leaks.
- * - Live config updates (`reducer`, `project`, `authorizeAction`, callbacks,
- *   timing and player limits) apply in place without recreating the room.
+ * - Live config updates (`reducer`, `project`, `authorizeAction`, `canJoin`,
+ *   callbacks, timing and player limits) apply in place without recreating the
+ *   room.
  * - Only changes to `url`, `roomId`, or `resume` tear down and recreate the
  *   underlying {@link RelayDisplayHost}.
  */
-export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
-  options: RelayDisplayHostOptions<S, A>,
-): RelayDisplayHostResult<S, A> {
+export function useRelayDisplayHost<
+  S extends IGameState,
+  A extends IAction,
+  V = unknown,
+>(options: RelayDisplayHostOptions<S, A, V>): RelayDisplayHostResult<S, A, V> {
   const optionsRef = useRef(options);
-  const hostRef = useRef<RelayDisplayHost<S, A> | null>(null);
+  const hostRef = useRef<RelayDisplayHost<S, A, V> | null>(null);
   const callbacksRef = useRef<HostCallbacks | null>(null);
   const initialStateRef = useRef(options.initialState);
   const actionSubscriptionsRef = useRef(new Set<ActionSubscription<S, A>>());
   const pendingActionsRef = useRef<A[]>([]);
 
-  const [host, setHost] = useState<RelayDisplayHost<S, A> | null>(null);
+  const [host, setHost] = useState<RelayDisplayHost<S, A, V> | null>(null);
   const [roomCode, setRoomCode] = useState<string | null>(
     options.roomId ?? null,
   );
@@ -161,7 +181,7 @@ export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
       onError: handleError,
     };
 
-    const nextHost = new RelayDisplayHost<S, A>({
+    const nextHost = new RelayDisplayHost<S, A, V>({
       ...currentOptions,
       ...callbacks,
     });
@@ -215,6 +235,12 @@ export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
     }
   }, []);
 
+  const kickPlayer = useCallback(
+    (playerId: string, reason?: string): boolean =>
+      hostRef.current ? hostRef.current.kickPlayer(playerId, reason) : false,
+    [],
+  );
+
   const getState = useCallback(
     (): S =>
       hostRef.current ? hostRef.current.getState() : initialStateRef.current,
@@ -243,6 +269,7 @@ export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
     () => ({
       state,
       dispatch,
+      kickPlayer,
       roomCode,
       status,
       error,
@@ -253,6 +280,7 @@ export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
     [
       state,
       dispatch,
+      kickPlayer,
       roomCode,
       status,
       error,
@@ -267,10 +295,11 @@ export function useRelayDisplayHost<S extends IGameState, A extends IAction>(
  * Context provider for a browser relay display host. Mirrors the ergonomics of
  * `GameHostProvider` in `@couch-kit/host`.
  */
-export function RelayDisplayProvider<S extends IGameState, A extends IAction>({
-  children,
-  config,
-}: RelayDisplayProviderProps<S, A>) {
+export function RelayDisplayProvider<
+  S extends IGameState,
+  A extends IAction,
+  V = unknown,
+>({ children, config }: RelayDisplayProviderProps<S, A, V>) {
   const value = useRelayDisplayHost(config);
 
   return (
@@ -287,12 +316,13 @@ export function RelayDisplayProvider<S extends IGameState, A extends IAction>({
 export function useRelayDisplay<
   S extends IGameState,
   A extends IAction,
->(): RelayDisplayHostResult<S, A> {
+  V = unknown,
+>(): RelayDisplayHostResult<S, A, V> {
   const context = useContext(RelayDisplayContext);
   if (!context) {
     throw new Error(
       "useRelayDisplay must be used within a RelayDisplayProvider",
     );
   }
-  return context as RelayDisplayHostResult<S, A>;
+  return context as RelayDisplayHostResult<S, A, V>;
 }

@@ -625,9 +625,9 @@ export class GameClient<S = IGameState, A extends IAction = IAction> {
       this.joinedTransport = null;
       this.dropCurrent = null;
       this.status = "disconnected";
-      // Terminal room-level failures carry a relay error code (ROOM_NOT_FOUND,
-      // ROOM_FULL, …). Surfacing it lets the UI explain the failure rather than
-      // sit on "connecting" forever.
+      // Terminal room- or host-level failures carry a code (ROOM_NOT_FOUND,
+      // ROOM_FULL, JOIN_REJECTED, KICKED, …). Surfacing it lets the UI explain
+      // the failure rather than sit on "connecting" forever.
       this.disconnectReason = reason ? reason : null;
       this.resumable = !this.intentionalClose && isRecoverableClose(code);
       // A final close (wrong room, rejected secret) ends this identity too; a
@@ -825,11 +825,16 @@ export class GameClient<S = IGameState, A extends IAction = IAction> {
               drop("the host could not process the join");
               return;
             }
-            // The game is full. Final, like a full relay room: retrying would
-            // only knock on the same door, so close for good and give the UI
-            // the reason (`disconnectReason === "ROOM_FULL"`).
-            if (effect.error.code === ErrorCodes.ROOM_FULL && isCurrent()) {
-              handleClose(1008, ErrorCodes.ROOM_FULL);
+            // Final host refusals: retrying would only knock on the same door
+            // (or silently rejoin after being kicked), so close for good and
+            // surface the code as `disconnectReason`.
+            if (
+              (effect.error.code === ErrorCodes.ROOM_FULL ||
+                effect.error.code === ErrorCodes.JOIN_REJECTED ||
+                effect.error.code === ErrorCodes.KICKED) &&
+              isCurrent()
+            ) {
+              handleClose(1008, effect.error.code);
               try {
                 transport.close();
               } catch {

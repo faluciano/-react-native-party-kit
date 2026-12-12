@@ -899,6 +899,52 @@ describe("useGameClient connection health", () => {
     expect(result.current.disconnectReason).toBe("ROOM_FULL");
   });
 
+  test("JOIN_REJECTED and KICKED from the host are final and stop retries", async () => {
+    const errors: { code: string; message: string }[] = [];
+    const { result, transports } = setup({
+      onError: (e) => errors.push(e),
+    });
+    await act(async () => {
+      transports[0].open();
+      transports[0].receive({
+        type: "ERROR",
+        payload: { code: "JOIN_REJECTED", message: "Round already started" },
+      });
+      await wait(60);
+    });
+    expect(errors).toEqual([
+      { code: "JOIN_REJECTED", message: "Round already started" },
+    ]);
+    expect(transports[0].closeCalled).toBe(true);
+    expect(transports).toHaveLength(1);
+    expect(result.current.status).toBe("disconnected");
+    expect(result.current.disconnectReason).toBe("JOIN_REJECTED");
+
+    // Reconnect succeeds, then player gets kicked
+    errors.length = 0;
+    await act(async () => {
+      result.current.reconnect();
+      transports[1].open();
+      transports[1].receive(welcome(1));
+    });
+    expect(result.current.playerId).toBe("player-1");
+
+    await act(async () => {
+      transports[1].receive({
+        type: "ERROR",
+        payload: { code: "KICKED", message: "Kicked by host" },
+      });
+      transports[1].drop(1000, "Kicked by host");
+      await wait(60);
+    });
+    expect(errors).toEqual([{ code: "KICKED", message: "Kicked by host" }]);
+    expect(transports[1].closeCalled).toBe(true);
+    expect(transports).toHaveLength(2);
+    expect(result.current.status).toBe("disconnected");
+    expect(result.current.playerId).toBeNull();
+    expect(result.current.disconnectReason).toBe("KICKED");
+  });
+
   test("a terminal close clears the player id", async () => {
     const { result, transports } = await joined();
     await act(async () => {
