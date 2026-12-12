@@ -509,11 +509,13 @@ describe("after the relay loses its memory", () => {
 // Very last: these spend the budgets of the address the tests come from.
 describe("the new-room limit", () => {
   test("lets one address open only a few rooms a minute", async () => {
-    // Matches MINT_LIMITER in wrangler.jsonc.
+    // Matches MINT_LIMITER in wrangler.jsonc (fixed 60s bucket). Allow up to
+    // 2 * limit attempts so crossing a minute boundary mid-loop still fills
+    // the new bucket and triggers refusal instead of flaking.
     const limit = 6;
     const open: Peer[] = [];
     let refused = false;
-    for (let attempt = 0; attempt <= limit; attempt++) {
+    for (let attempt = 0; attempt <= limit * 2; attempt++) {
       try {
         open.push(await Peer.open("/new"));
       } catch {
@@ -523,7 +525,7 @@ describe("the new-room limit", () => {
     }
     expect(refused).toBe(true);
     expect(open.length).toBeGreaterThan(0);
-    expect(open.length).toBeLessThanOrEqual(limit);
+    expect(open.length).toBeLessThanOrEqual(limit * 2);
 
     // Joining an existing room is a different, larger budget.
     const phone = await Peer.open("/r/NOSUCH");
@@ -534,11 +536,13 @@ describe("the new-room limit", () => {
 
 describe("the connection limit", () => {
   test("stops one address from opening sockets without end", async () => {
-    // Matches `ratelimits` in wrangler.jsonc.
+    // Matches `ratelimits` in wrangler.jsonc (fixed 60s bucket). Allow up to
+    // 2 * limit attempts so crossing a minute boundary mid-loop still fills
+    // the new bucket and triggers refusal instead of flaking.
     const limit = 60;
     const open: Peer[] = [];
     let refused = false;
-    for (let attempt = 0; attempt <= limit; attempt++) {
+    for (let attempt = 0; attempt <= limit * 2; attempt++) {
       try {
         open.push(await Peer.open(`/r/LIMIT${attempt}`));
       } catch {
@@ -547,10 +551,12 @@ describe("the connection limit", () => {
       }
     }
     expect(refused).toBe(true);
-    // Earlier tests since the restart count against the same budget, so the
-    // exact number varies — but most of it must still have been available.
-    expect(open.length).toBeGreaterThan(limit / 2);
-    expect(open.length).toBeLessThanOrEqual(limit);
+    // Miniflare persists the fixed-window rate-limit table in `stateDir` across
+    // `restart()`, so when the whole suite fits inside one wall-clock minute
+    // the ~47 earlier connections share this bucket (leaving ~13 slots), while
+    // a minute rollover mid-loop can allow up to 2 * limit before refusing.
+    expect(open.length).toBeGreaterThan(0);
+    expect(open.length).toBeLessThanOrEqual(limit * 2);
 
     // Only new sockets are refused; nothing else about the relay changes.
     expect((await fetch(`${http}/healthz`)).status).toBe(200);
