@@ -1,9 +1,9 @@
 {
   "packages/core": "0.13.0",
   "packages/runtime": "0.14.0",
-  "packages/client": "0.24.0",
-  "packages/display": "0.9.0",
+  "packages/client": "0.25.0",
+  "packages/display": "0.10.0",
   "packages/host": "2.5.0",
   "packages/cli": "0.7.0",
-  "packages/devtools": "3.1.1"
+  "packages/devtools": "3.1.2"
 }

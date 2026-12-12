@@ -1,5 +1,19 @@
 # @couch-kit/display
 
+## [0.10.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/display@0.9.0...@couch-kit/display@0.10.0) (2026-12-12)
+
+
+### Features
+
+* **client,display:** finalize JOIN_REJECTED/KICKED in GameClient and expose display kickPlayer ([#275](https://github.com/faluciano/react-native-couch-kit/issues/275)) ([9cbb5c0](https://github.com/faluciano/react-native-couch-kit/commit/9cbb5c040bca4e1d129f8613f0fd636ad772ff18))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @couch-kit/client bumped to 0.25.0
+
 ## [0.9.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/display@0.8.0...@couch-kit/display@0.9.0) (2026-12-12)
 
 
