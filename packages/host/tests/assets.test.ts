@@ -139,6 +139,65 @@ describe("useExtractAssets", () => {
     expect(result.current.error).toBe("Disk full");
   });
 
+  // Expo SDK 58 made File.write() asynchronous; before that it was synchronous
+  // and returned nothing. The host supports both, so it must wait either way.
+  describe("with an asynchronous File.write() (Expo SDK 58+)", () => {
+    beforeEach(() => {
+      fs.writeMode = "async";
+    });
+
+    test("publishes staticDir only once every file is on disk", async () => {
+      const manifest = bundle({
+        "index.html": "<html>",
+        "assets/index-abc.js": "console.log(1)",
+      });
+      // What had been written when the hook first reported a directory: the
+      // static server starts on that render, so it is what phones are served.
+      let writtenWhenReady: string[] | null = null;
+      const { result } = renderHook(() => {
+        const extraction = useExtractAssets(manifest);
+        if (extraction.staticDir !== undefined && writtenWhenReady === null) {
+          writtenWhenReady = [...fs.files.keys()];
+        }
+        return extraction;
+      });
+
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.error).toBeNull();
+      expect(writtenWhenReady).toEqual([
+        `${WWW}/index.html`,
+        `${WWW}/assets/index-abc.js`,
+      ]);
+    });
+
+    test("reports a write that rejects as an error", async () => {
+      const manifest = bundle({ "index.html": "<html>", "app.js": "js" });
+      fs.failWriteAt = `${WWW}/index.html`;
+      const { result } = renderHook(() => useExtractAssets(manifest));
+
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      expect(result.current.error).toBe("Disk full");
+      expect(result.current.staticDir).toBeUndefined();
+      // Extraction stops at the failure instead of carrying on without it.
+      expect(fs.files.has(`${WWW}/app.js`)).toBe(false);
+    });
+
+    test("an unmount part way through stops copying", async () => {
+      const files: Record<string, string> = {};
+      for (let i = 0; i < 20; i++) files[`f${i}.js`] = String(i);
+      const manifest = bundle(files);
+      const { unmount } = renderHook(() => useExtractAssets(manifest));
+
+      await waitFor(() => expect(fs.files.size).toBeGreaterThan(0));
+      unmount();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(fs.files.size).toBeLessThan(20);
+    });
+  });
+
   test("an empty manifest still yields the www directory", async () => {
     const { result } = renderHook(() => useExtractAssets({ files: [] }));
     await waitFor(() => expect(result.current.loading).toBe(false));
