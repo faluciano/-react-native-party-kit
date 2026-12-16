@@ -1,5 +1,5 @@
 import {
-  FakeConfigServer,
+  FakeWebSocketServer,
   FakeStaticServer,
   resetNativeFakes,
   type FakeServerWebSocket,
@@ -78,15 +78,19 @@ function renderHost(
 }
 
 /** The WebSocket server that is currently listening. */
-async function listeningServer(): Promise<FakeConfigServer> {
+async function listeningServer(): Promise<FakeWebSocketServer> {
   await waitFor(() => {
-    expect(FakeConfigServer.instances.some((s) => s.startArgs)).toBe(true);
+    expect(FakeWebSocketServer.instances.some((s) => s.startArgs)).toBe(true);
   });
-  return FakeConfigServer.instances.findLast((s) => s.startArgs !== null)!;
+  return FakeWebSocketServer.instances.findLast((s) => s.startArgs !== null)!;
 }
 
 /** Opens a phone connection and joins it, resolving with its WELCOME. */
-async function join(server: FakeConfigServer, secret = SECRET, name = "Ana") {
+async function join(
+  server: FakeWebSocketServer,
+  secret = SECRET,
+  name = "Ana",
+) {
   const ws = server.connect();
   await act(async () => {
     ws.receiveJson({ type: MessageTypes.JOIN, payload: { name, secret } });
@@ -277,7 +281,7 @@ describe("GameHostProvider", () => {
   });
 
   test("a WebSocket server that fails to start reaches onError", async () => {
-    FakeConfigServer.nextStartError = new Error("EADDRINUSE");
+    FakeWebSocketServer.nextStartError = new Error("EADDRINUSE");
     const onError = mock((_error: Error) => {});
     renderHost(baseConfig({ onError }));
 
@@ -286,7 +290,7 @@ describe("GameHostProvider", () => {
   });
 
   test("a WebSocket server that fails to start is exposed as wsError", async () => {
-    FakeConfigServer.nextStartError = new Error("EADDRINUSE");
+    FakeWebSocketServer.nextStartError = new Error("EADDRINUSE");
     const { host } = renderHost(baseConfig({ onError: () => {} }));
 
     await waitFor(() => expect(host().wsError?.message).toBe("EADDRINUSE"));
@@ -320,18 +324,19 @@ describe("GameHostProvider", () => {
 
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
-    expect(FakeConfigServer.instances).toHaveLength(1);
+    expect(FakeWebSocketServer.instances).toHaveLength(1);
   });
 
-  test("unmount stops the WebSocket server and closes its clients", async () => {
+  test("unmount stops the WebSocket server, which closes its clients", async () => {
     const { unmount } = renderHost();
     const server = await listeningServer();
-    const ws = server.connect();
+    server.connect();
 
     unmount();
 
+    // Stopping the native server is what closes every phone's connection.
     await waitFor(() => expect(server.stopCalls).toBe(1));
-    expect(ws.closeCalls).toHaveLength(1);
+    expect(FakeWebSocketServer.native).toBeNull();
     expect(FakeStaticServer.instances[0]?.stopCalls).toBe(1);
   });
 
@@ -391,7 +396,7 @@ describe("GameHostProvider", () => {
     rerenderWith(baseConfig({ port: 9000 }));
 
     await waitFor(() => {
-      expect(FakeConfigServer.instances.at(-1)?.startArgs?.port).toBe(9002);
+      expect(FakeWebSocketServer.instances.at(-1)?.startArgs?.port).toBe(9002);
     });
     expect(first.stopCalls).toBe(1);
   });
@@ -402,7 +407,7 @@ describe("GameHostProvider", () => {
 
     // StrictMode tears the first effect down before its start is reached, so
     // only the remount binds the port.
-    expect(FakeConfigServer.instances).toEqual([server]);
+    expect(FakeWebSocketServer.instances).toEqual([server]);
     // The discarded mount's static server never starts either: its turn in
     // the native queue comes after its cleanup.
     await waitFor(() => expect(host().serverUrl).not.toBeNull());

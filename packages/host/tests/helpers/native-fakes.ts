@@ -1,7 +1,7 @@
 /**
  * In-memory stand-ins for the native modules the host imports.
  *
- * `react-native-nitro-http-server`, `expo-file-system`, `expo-network` and
+ * The `CouchKitServer` Expo module, `expo-file-system`, `expo-network` and
  * `react-native` need a device, so this module replaces them with small fakes
  * via `mock.module`. Mocks are process-global in Bun, which is why every test
  * file that needs them imports this one module instead of declaring its own:
@@ -13,52 +13,141 @@
  */
 import { mock } from "bun:test";
 
-// ─── nitro-http-server: WebSocket ────────────────────────────────────────────
+// ─── CouchKitServer native module ────────────────────────────────────────────
 
-/** A server-side socket the test drives: receive frames, close, error. */
+type Listener = (event: never) => void;
+
+/**
+ * The fake native module itself: what `requireOptionalNativeModule` returns.
+ * Tests drive it through {@link FakeWebSocketServer}, {@link FakeStaticServer}
+ * and {@link FakeServerWebSocket} rather than calling it directly.
+ */
+export const nativeModule = {
+  listeners: new Map<string, Set<Listener>>(),
+  /** Open connections of the running WebSocket server, by connection id. */
+  sockets: new Map<string, FakeServerWebSocket>(),
+  nextConnectionId: 1,
+
+  addListener(eventName: string, listener: Listener): { remove(): void } {
+    let set = nativeModule.listeners.get(eventName);
+    if (!set) nativeModule.listeners.set(eventName, (set = new Set()));
+    set.add(listener);
+    return { remove: () => void set.delete(listener) };
+  },
+
+  emit(eventName: string, event: unknown): void {
+    for (const listener of [...(nativeModule.listeners.get(eventName) ?? [])]) {
+      (listener as (event: unknown) => void)(event);
+    }
+  },
+
+  listenerCount(): number {
+    let count = 0;
+    for (const set of nativeModule.listeners.values()) count += set.size;
+    return count;
+  },
+
+  startStaticServer(
+    port: number,
+    rootDir: string,
+    host: string,
+  ): Promise<number> {
+    return new FakeStaticServer().start(port, rootDir, host);
+  },
+
+  async stopStaticServer(): Promise<void> {
+    const running = FakeStaticServer.native;
+    if (!running) return;
+    running.stopCalls++;
+    running.running = false;
+    FakeStaticServer.native = null;
+  },
+
+  async startWebSocketServer(
+    port: number,
+    path: string,
+    maxMessageBytes: number,
+    host: string,
+  ): Promise<number> {
+    return new FakeWebSocketServer().start(port, path, maxMessageBytes, host);
+  },
+
+  async stopWebSocketServer(): Promise<void> {
+    const running = FakeWebSocketServer.native;
+    if (!running) return;
+    running.stopCalls++;
+    if (running.stopError) throw running.stopError;
+    FakeWebSocketServer.native = null;
+    nativeModule.sockets.clear();
+  },
+
+  async send(connectionId: string, text: string): Promise<boolean> {
+    const ws = nativeModule.sockets.get(connectionId);
+    if (!ws) return false;
+    if (ws.sendError) throw ws.sendError;
+    ws.sent.push(text);
+    return true;
+  },
+
+  async close(
+    connectionId: string,
+    code: number,
+    reason: string,
+  ): Promise<boolean> {
+    const ws = nativeModule.sockets.get(connectionId);
+    if (!ws) return false;
+    ws.closeCalls.push({ code, reason });
+    if (ws.closeError) throw ws.closeError;
+    return true;
+  },
+};
+
+/** When false, the native module is missing from the build (iOS, web, stale app). */
+export const nativeModuleState = { available: true };
+
+mock.module("expo", () => ({
+  requireOptionalNativeModule: (name: string) =>
+    name === "CouchKitServer" && nativeModuleState.available
+      ? nativeModule
+      : null,
+}));
+
+/** A phone's connection, as the test drives it: receive frames, close, error. */
 export class FakeServerWebSocket {
   /** Raw frames the server sent, in order. */
   readonly sent: string[] = [];
   readonly closeCalls: { code?: number; reason?: string }[] = [];
-  /** When set, `send()` rejects with it (asynchronously, like the real one). */
+  /** When set, the native `send()` rejects with it. */
   sendError: Error | null = null;
-  /** When set, `close()` rejects with it. */
+  /** When set, the native `close()` rejects with it. */
   closeError: Error | null = null;
 
-  onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null;
-  onclose:
-    | ((event: { code: number; reason: string; wasClean: boolean }) => void)
-    | null = null;
-  onerror: ((event: { message: string }) => void) | null = null;
+  constructor(readonly id: string) {}
 
-  async send(data: string): Promise<void> {
-    if (this.sendError) throw this.sendError;
-    this.sent.push(data);
+  /** Delivers an inbound text message from the phone. */
+  receive(data: string): void {
+    nativeModule.emit("onWebSocketMessage", { connectionId: this.id, data });
   }
 
-  async close(code?: number, reason?: string): Promise<void> {
-    this.closeCalls.push({ code, reason });
-    if (this.closeError) throw this.closeError;
-  }
-
-  /** Delivers an inbound frame from the phone. */
-  receive(data: string | ArrayBuffer): void {
-    this.onmessage?.({ data });
-  }
-
-  /** Delivers an inbound frame holding `message` serialized as JSON. */
+  /** Delivers an inbound message holding `message` serialized as JSON. */
   receiveJson(message: unknown): void {
     this.receive(JSON.stringify(message));
   }
 
-  /** The phone hangs up. */
+  /** The phone hangs up, or the native server confirms a close it started. */
   disconnect(code = 1000, reason = ""): void {
-    this.onclose?.({ code, reason, wasClean: code === 1000 });
+    nativeModule.sockets.delete(this.id);
+    nativeModule.emit("onWebSocketClose", {
+      connectionId: this.id,
+      code,
+      reason,
+      wasClean: code === 1000,
+    });
   }
 
   /** The socket reports a transport error. */
   fail(message: string): void {
-    this.onerror?.({ message });
+    nativeModule.emit("onWebSocketError", { connectionId: this.id, message });
   }
 
   /** Sent frames, parsed. */
@@ -71,83 +160,75 @@ export class FakeServerWebSocket {
   }
 }
 
-type WebSocketHandler = (
-  ws: FakeServerWebSocket,
-  request: { path: string; query: string; headers: Record<string, string> },
-) => void;
-
-export class FakeConfigServer {
-  static instances: FakeConfigServer[] = [];
-  /** When set, the next `start()` rejects with it (then it is cleared). */
+/** One `startWebSocketServer` call. */
+export class FakeWebSocketServer {
+  static instances: FakeWebSocketServer[] = [];
+  /** When set, the next start rejects with it (then it is cleared). */
   static nextStartError: unknown = null;
-  /**
-   * When set, the next `start()` resolves with this port (then it is
-   * cleared). The real native server reports a failed bind by resolving with a
-   * port <= 0 rather than rejecting.
-   */
-  static nextStartPort: number | null = null;
+  /** The running server, if any. The native module runs one at a time. */
+  static native: FakeWebSocketServer | null = null;
 
-  readonly wsHandlers = new Map<string, WebSocketHandler>();
   startArgs: {
     port: number;
-    handler: () => Promise<{ statusCode: number; body: string }>;
-    config: { mounts: { type: string; path: string }[] };
-    host?: string;
+    path: string;
+    maxMessageBytes: number;
+    host: string;
   } | null = null;
   stopCalls = 0;
-  /** When set, `stop()` rejects with it. */
+  /** When set, stopping this server rejects with it. */
   stopError: Error | null = null;
 
   constructor() {
-    FakeConfigServer.instances.push(this);
-  }
-
-  onWebSocket(path: string, handler: WebSocketHandler): this {
-    this.wsHandlers.set(path, handler);
-    return this;
+    FakeWebSocketServer.instances.push(this);
   }
 
   async start(
     port: number,
-    handler: () => Promise<{ statusCode: number; body: string }>,
-    config: { mounts: { type: string; path: string }[] },
-    host?: string,
+    path: string,
+    maxMessageBytes: number,
+    host: string,
   ): Promise<number> {
-    const error = FakeConfigServer.nextStartError;
-    FakeConfigServer.nextStartError = null;
+    const error = FakeWebSocketServer.nextStartError;
+    FakeWebSocketServer.nextStartError = null;
     if (error !== null) throw error;
-    this.startArgs = { port, handler, config, host };
-    const forced = FakeConfigServer.nextStartPort;
-    FakeConfigServer.nextStartPort = null;
-    return forced ?? port;
+    if (FakeWebSocketServer.native !== null) {
+      throw new Error("The WebSocket server is already running");
+    }
+    this.startArgs = { port, path, maxMessageBytes, host };
+    FakeWebSocketServer.native = this;
+    return port;
   }
 
-  async stop(): Promise<void> {
-    this.stopCalls++;
-    if (this.stopError) throw this.stopError;
-  }
-
-  /** Opens a new phone connection on `path`, as the native plugin would. */
+  /** Opens a new phone connection on `path`, as the native server would. */
   connect(
     path = "/ws",
     headers: Record<string, string> = {},
   ): FakeServerWebSocket {
-    const handler = this.wsHandlers.get(path);
-    if (!handler) throw new Error(`No WebSocket handler for ${path}`);
-    const ws = new FakeServerWebSocket();
-    handler(ws, { path, query: "", headers });
+    const ws = new FakeServerWebSocket(`c${nativeModule.nextConnectionId++}`);
+    nativeModule.sockets.set(ws.id, ws);
+    // The native server reports header names in lower case.
+    const lowered: Record<string, string> = {};
+    for (const [name, value] of Object.entries(headers)) {
+      lowered[name.toLowerCase()] = value;
+    }
+    nativeModule.emit("onWebSocketOpen", {
+      connectionId: ws.id,
+      path,
+      query: "",
+      headers: lowered,
+    });
     return ws;
   }
 
-  /** The most recently constructed server. */
-  static latest(): FakeConfigServer {
-    const server = FakeConfigServer.instances.at(-1);
-    if (!server) throw new Error("No ConfigServer was constructed");
+  /** The most recently started server. */
+  static latest(): FakeWebSocketServer {
+    const server = FakeWebSocketServer.instances.at(-1);
+    if (!server) throw new Error("No WebSocket server was started");
     return server;
   }
 }
 
-// ─── nitro-http-server: static files ─────────────────────────────────────────
+// ─── CouchKitServer: static files ────────────────────────────────────────────
 
 interface Deferred {
   promise: Promise<number>;
@@ -165,27 +246,26 @@ function deferred(): Deferred {
   return { promise, resolve, reject };
 }
 
+/** One `startStaticServer` call. */
 export class FakeStaticServer {
   static instances: FakeStaticServer[] = [];
-  /** When set, the next `start()` rejects with it (then it is cleared). */
+  /** When set, the next start rejects with it (then it is cleared). */
   static nextStartError: unknown = null;
-  /** See {@link FakeConfigServer.nextStartPort}. */
-  static nextStartPort: number | null = null;
   /**
-   * The one native static server. As on the device, it is process-wide: a
-   * start while another instance holds it fails to bind (resolves 0), and a
-   * running instance's `stop()` stops whatever is in the slot.
+   * The running static server. As on the device there is one at a time: a
+   * start while another holds the slot is refused, and a stop stops whichever
+   * is running.
    */
   static native: FakeStaticServer | null = null;
   /**
-   * When true, `start()` stays pending until the test calls
+   * When true, a start stays pending until the test calls
    * {@link FakeStaticServer.finishStart} — to model a slow native start.
    */
   static holdStart = false;
 
   startArgs: { port: number; rootDir: string; host?: string } | null = null;
   stopCalls = 0;
-  /** Whether this instance's start succeeded and it has not stopped since. */
+  /** Whether this start succeeded and the server has not been stopped since. */
   running = false;
   private pending: Deferred | null = null;
 
@@ -198,7 +278,7 @@ export class FakeStaticServer {
     const error = FakeStaticServer.nextStartError;
     FakeStaticServer.nextStartError = null;
     if (error !== null) return Promise.reject(error);
-    if (!FakeStaticServer.holdStart) return Promise.resolve(this.bind(port));
+    if (!FakeStaticServer.holdStart) return this.bind(port);
     this.pending = deferred();
     return this.pending.promise;
   }
@@ -206,34 +286,22 @@ export class FakeStaticServer {
   /** Completes a start held by {@link FakeStaticServer.holdStart}. */
   finishStart(): void {
     if (!this.pending || !this.startArgs) throw new Error("No start pending");
-    this.pending.resolve(this.bind(this.startArgs.port));
+    this.bind(this.startArgs.port).then(
+      this.pending.resolve,
+      this.pending.reject,
+    );
     this.pending = null;
   }
 
-  private bind(port: number): number {
-    const forced = FakeStaticServer.nextStartPort;
-    FakeStaticServer.nextStartPort = null;
-    if (forced !== null) return forced;
-    if (FakeStaticServer.native !== null) return 0;
+  private bind(port: number): Promise<number> {
+    if (FakeStaticServer.native !== null) {
+      return Promise.reject(new Error("The static server is already running"));
+    }
     FakeStaticServer.native = this;
     this.running = true;
-    return port;
-  }
-
-  async stop(): Promise<void> {
-    this.stopCalls++;
-    // Like the library: a no-op unless this instance started, and then it
-    // stops the native server, whichever instance put it there.
-    if (!this.running) return;
-    this.running = false;
-    FakeStaticServer.native = null;
+    return Promise.resolve(port);
   }
 }
-
-mock.module("react-native-nitro-http-server", () => ({
-  ConfigServer: FakeConfigServer,
-  StaticServer: FakeStaticServer,
-}));
 
 // ─── expo-network ────────────────────────────────────────────────────────────
 
@@ -368,12 +436,15 @@ mock.module("expo-file-system", () => ({
 // ─── Reset ───────────────────────────────────────────────────────────────────
 
 export function resetNativeFakes(): void {
-  FakeConfigServer.instances = [];
-  FakeConfigServer.nextStartError = null;
-  FakeConfigServer.nextStartPort = null;
+  nativeModule.listeners.clear();
+  nativeModule.sockets.clear();
+  nativeModule.nextConnectionId = 1;
+  nativeModuleState.available = true;
+  FakeWebSocketServer.instances = [];
+  FakeWebSocketServer.nextStartError = null;
+  FakeWebSocketServer.native = null;
   FakeStaticServer.instances = [];
   FakeStaticServer.nextStartError = null;
-  FakeStaticServer.nextStartPort = null;
   FakeStaticServer.native = null;
   FakeStaticServer.holdStart = false;
   network.ip = "192.168.1.20";

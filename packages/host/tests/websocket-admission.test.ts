@@ -1,4 +1,4 @@
-import { FakeConfigServer, resetNativeFakes } from "./helpers/native-fakes";
+import { FakeWebSocketServer, resetNativeFakes } from "./helpers/native-fakes";
 import { beforeEach, describe, expect, test } from "bun:test";
 
 // Loaded after the native mocks are registered.
@@ -12,9 +12,19 @@ async function startServer(
 ) {
   const server = new GameWebSocketServer({ port: 8082, ...config });
   const connections: string[] = [];
+  const messages: unknown[] = [];
+  const disconnects: string[] = [];
   server.on("connection", (id) => connections.push(id));
+  server.on("message", (_id, message) => messages.push(message));
+  server.on("disconnect", (id) => disconnects.push(id));
   await server.start();
-  return { server, connections, native: FakeConfigServer.latest() };
+  return {
+    server,
+    connections,
+    messages,
+    disconnects,
+    native: FakeWebSocketServer.latest(),
+  };
 }
 
 beforeEach(resetNativeFakes);
@@ -56,7 +66,7 @@ describe("isAllowedOrigin", () => {
 
 describe("GameWebSocketServer admission", () => {
   test("closes a socket opened by a public website before it can join", async () => {
-    const { connections, native } = await startServer();
+    const { connections, messages, disconnects, native } = await startServer();
 
     const ws = native.connect("/ws", { Origin: "https://evil.example" });
     await flush();
@@ -65,8 +75,11 @@ describe("GameWebSocketServer admission", () => {
     expect(ws.closeCalls).toEqual([
       { code: 1008, reason: "Origin not allowed" },
     ]);
-    // Nothing it sends is listened to.
-    expect(ws.onmessage).toBeNull();
+    // Nothing it sends is listened to, and its leaving is not announced.
+    ws.receiveJson({ type: "JOIN" });
+    ws.disconnect(1008, "Origin not allowed");
+    expect(messages).toHaveLength(0);
+    expect(disconnects).toHaveLength(0);
   });
 
   test("reads the Origin header whatever its case", async () => {
