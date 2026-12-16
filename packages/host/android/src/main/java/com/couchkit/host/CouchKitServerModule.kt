@@ -6,8 +6,6 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.IOException
-import java.net.Inet4Address
-import java.net.NetworkInterface
 
 internal class ServerStartException(message: String, cause: Throwable?) :
   CodedException("ERR_COUCHKIT_SERVER_START", message, cause)
@@ -100,29 +98,6 @@ class CouchKitServerModule : Module() {
 
     AsyncFunction("close") { connectionId: String, code: Int, reason: String ->
       webSocketServer?.close(connectionId, code, reason) ?: false
-    }
-
-    // The TV's IPv4 addresses, one entry per interface address, for JS to pick
-    // the one phones on the LAN can reach. A VPN (Tailscale's tun0/tun1) is
-    // listed too: JS ranks it last rather than this module guessing.
-    AsyncFunction("getNetworkInterfaces") {
-      val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-      interfaces.flatMap { networkInterface ->
-        val up = runCatching { networkInterface.isUp }.getOrDefault(false)
-        if (!up || runCatching { networkInterface.isLoopback }.getOrDefault(true)) {
-          return@flatMap emptyList<Map<String, Any>>()
-        }
-        val pointToPoint = runCatching { networkInterface.isPointToPoint }.getOrDefault(false)
-        networkInterface.inetAddresses.toList()
-          .filterIsInstance<Inet4Address>()
-          .map { address ->
-            mapOf(
-              "name" to networkInterface.name,
-              "address" to (address.hostAddress ?: ""),
-              "pointToPoint" to pointToPoint
-            )
-          }
-      }
     }
 
     OnDestroy {

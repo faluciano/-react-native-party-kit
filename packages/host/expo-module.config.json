@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["com.couchkit.host.CouchKitServerModule"]
+    "modules": [
+      "com.couchkit.host.CouchKitServerModule",
+      "com.couchkit.host.CouchKitNetworkModule"
+    ]
   }
 }

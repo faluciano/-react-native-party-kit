@@ -41,13 +41,6 @@ export const nativeModule = {
     }
   },
 
-  async getNetworkInterfaces(): Promise<
-    { name: string; address: string; pointToPoint: boolean }[]
-  > {
-    if (networkInterfaces.error !== null) throw networkInterfaces.error;
-    return networkInterfaces.entries.map((entry) => ({ ...entry }));
-  },
-
   listenerCount(): number {
     let count = 0;
     for (const set of nativeModule.listeners.values()) count += set.size;
@@ -110,7 +103,7 @@ export const nativeModule = {
 };
 
 /**
- * What the native `getNetworkInterfaces()` resolves to, or rejects with. Empty
+ * What `CouchKitNetwork.getNetworkInterfaces()` resolves to, or rejects with. Empty
  * by default, so the address comes from {@link network} (expo-network).
  */
 export const networkInterfaces: {
@@ -121,11 +114,23 @@ export const networkInterfaces: {
 /** When false, the native module is missing from the build (iOS, web, stale app). */
 export const nativeModuleState = { available: true };
 
+/** The fake `CouchKitNetwork` module: reports {@link networkInterfaces}. */
+export const networkModule = {
+  async getNetworkInterfaces(): Promise<
+    { name: string; address: string; pointToPoint: boolean }[]
+  > {
+    if (networkInterfaces.error !== null) throw networkInterfaces.error;
+    return networkInterfaces.entries.map((entry) => ({ ...entry }));
+  },
+};
+
 mock.module("expo", () => ({
-  requireOptionalNativeModule: (name: string) =>
-    name === "CouchKitServer" && nativeModuleState.available
-      ? nativeModule
-      : null,
+  requireOptionalNativeModule: (name: string) => {
+    if (!nativeModuleState.available) return null;
+    if (name === "CouchKitServer") return nativeModule;
+    if (name === "CouchKitNetwork") return networkModule;
+    return null;
+  },
 }));
 
 /** A phone's connection, as the test drives it: receive frames, close, error. */

@@ -1,8 +1,21 @@
+import { requireOptionalNativeModule } from "expo";
 import * as Network from "expo-network";
-import {
-  getOptionalServerModule,
-  type NetworkInterfaceAddress,
-} from "./native-module";
+
+/** One IPv4 address of one of the TV's network interfaces that is up. */
+export interface NetworkInterfaceAddress {
+  /** Interface name, e.g. `eth0`, `wlan0`, `tun0`. */
+  name: string;
+  /** Dotted IPv4 address. */
+  address: string;
+  /** A point-to-point link: a VPN tunnel, not the LAN. */
+  pointToPoint: boolean;
+}
+
+/** The `CouchKitNetwork` Expo module (`android/`). Android only. */
+interface CouchKitNetworkModule {
+  /** The IPv4 addresses of the interfaces that are up, loopback excluded. */
+  getNetworkInterfaces(): Promise<NetworkInterfaceAddress[]>;
+}
 
 /** Interface names a VPN or other tunnel uses: never the LAN phones are on. */
 const TUNNEL_NAME = /^(tun|tap|wg|ppp|ipsec|utun|tailscale|zt)/i;
@@ -76,7 +89,8 @@ export function pickLanAddress(
 }
 
 async function fromNativeInterfaces(): Promise<string | null> {
-  const native = getOptionalServerModule();
+  const native =
+    requireOptionalNativeModule<CouchKitNetworkModule>("CouchKitNetwork");
   if (typeof native?.getNetworkInterfaces !== "function") return null;
   try {
     return pickLanAddress(await native.getNetworkInterfaces());
