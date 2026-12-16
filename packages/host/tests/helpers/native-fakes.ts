@@ -102,14 +102,35 @@ export const nativeModule = {
   },
 };
 
+/**
+ * What `CouchKitNetwork.getNetworkInterfaces()` resolves to, or rejects with. Empty
+ * by default, so the address comes from {@link network} (expo-network).
+ */
+export const networkInterfaces: {
+  entries: { name: string; address: string; pointToPoint: boolean }[];
+  error: unknown;
+} = { entries: [], error: null };
+
 /** When false, the native module is missing from the build (iOS, web, stale app). */
 export const nativeModuleState = { available: true };
 
+/** The fake `CouchKitNetwork` module: reports {@link networkInterfaces}. */
+export const networkModule = {
+  async getNetworkInterfaces(): Promise<
+    { name: string; address: string; pointToPoint: boolean }[]
+  > {
+    if (networkInterfaces.error !== null) throw networkInterfaces.error;
+    return networkInterfaces.entries.map((entry) => ({ ...entry }));
+  },
+};
+
 mock.module("expo", () => ({
-  requireOptionalNativeModule: (name: string) =>
-    name === "CouchKitServer" && nativeModuleState.available
-      ? nativeModule
-      : null,
+  requireOptionalNativeModule: (name: string) => {
+    if (!nativeModuleState.available) return null;
+    if (name === "CouchKitServer") return nativeModule;
+    if (name === "CouchKitNetwork") return networkModule;
+    return null;
+  },
 }));
 
 /** A phone's connection, as the test drives it: receive frames, close, error. */
@@ -448,6 +469,8 @@ export function resetNativeFakes(): void {
   FakeStaticServer.native = null;
   FakeStaticServer.holdStart = false;
   network.ip = "192.168.1.20";
+  networkInterfaces.entries = [];
+  networkInterfaces.error = null;
   network.error = null;
   getIpAddressAsync.mockClear();
   Platform.OS = "android";

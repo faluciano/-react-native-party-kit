@@ -3,6 +3,7 @@ import {
   Paths,
   nativeModuleState,
   network,
+  networkInterfaces,
   resetNativeFakes,
 } from "./helpers/native-fakes";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -87,6 +88,22 @@ describe("useStaticServer in production", () => {
     });
     expect(result.current.url).toBe("http://192.168.1.20:9000/index.html");
     expect(result.current.error).toBeNull();
+  });
+
+  test("advertises the LAN address when a VPN is listed first", async () => {
+    // A Google TV running the Tailscale app: expo-network reports the tunnel.
+    network.ip = "100.114.210.75";
+    networkInterfaces.entries = [
+      { name: "tun1", address: "100.114.210.75", pointToPoint: true },
+      { name: "eth0", address: "192.168.4.40", pointToPoint: false },
+    ];
+    const { result } = renderHook(() =>
+      useStaticServer({ port: 9000, staticDir: "/data/www" }),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.url).toBe("http://192.168.4.40:9000/index.html");
   });
 
   test("falls back to the iOS bundle's www directory", async () => {
