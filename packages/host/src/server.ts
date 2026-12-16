@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
-import { StaticServer } from "react-native-nitro-http-server";
 import { Paths } from "expo-file-system";
 import { getBestIpAddress } from "./network";
 import { DEFAULT_HTTP_PORT, toErrorMessage } from "@couch-kit/core";
+import { getServerModule } from "./native-module";
 
 /**
  * Static-server starts and stops, run one at a time.
  *
- * The native static server is a single process-wide instance: `stop()` on any
- * `StaticServer` stops whatever is running. An effect torn down while its
- * start was still in flight (StrictMode's double mount, a port change) would
- * otherwise race the start that replaced it: the new start fails to bind the
- * port the old one still holds, and the old one's late stop then takes down
- * the only server. Queued, each stop finishes before the next start begins.
+ * The native module runs one static server at a time: a start while one is
+ * running is refused, and a stop stops whichever is running. An effect torn
+ * down while its start was still in flight (StrictMode's double mount, a port
+ * change) would otherwise race the start that replaced it: the new start is
+ * refused because the old one is still up, and the old one's late stop then
+ * takes down the only server. Queued, each stop finishes before the next
+ * start begins.
  */
 let nativeQueue: Promise<void> = Promise.resolve();
 function enqueueNative<T>(task: () => Promise<T>): Promise<T> {
@@ -34,7 +35,7 @@ export interface CouchKitHostConfig {
 /**
  * React hook that manages a static HTTP file server for serving the web controller.
  *
- * In production mode, starts a `StaticServer` bound to `0.0.0.0` on the configured port,
+ * In production mode, starts the native static server bound to `0.0.0.0` on the configured port,
  * serving files from `staticDir` (or the iOS bundle directory + `/www` by default).
  * On Android, `staticDir` must be provided since bundle assets live inside the APK.
  * In dev mode, skips the server and returns `devServerUrl` directly.
@@ -48,7 +49,8 @@ export const useStaticServer = (config: CouchKitHostConfig) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let server: StaticServer | null = null;
+    // Whether this effect's start succeeded and it has not stopped it since.
+    let running = false;
     // Set by cleanup. Starting is asynchronous, so an effect that was torn down
     // mid-start (a config change, StrictMode's double mount, an unmount) must
     // neither publish its result nor leave its server holding the port.
@@ -95,18 +97,10 @@ export const useStaticServer = (config: CouchKitHostConfig) => {
         const started = await enqueueNative(async () => {
           // Torn down before its turn came: never start at all.
           if (cancelled) return false;
-          const instance = new StaticServer();
-          // Use '0.0.0.0' to bind to all interfaces (local network)
-          const boundPort = await instance.start(port, rootDir, "0.0.0.0");
-          // The native server reports a failed bind (port in use, no
-          // permission) by returning a port <= 0, not by throwing.
-          if (!(boundPort > 0)) {
-            throw new Error(
-              `Could not start the controller server on port ${port}. ` +
-                "Is another app using it?",
-            );
-          }
-          server = instance;
+          // Use '0.0.0.0' to bind to all interfaces (local network). A failed
+          // bind (port in use, no permission) rejects.
+          await getServerModule().startStaticServer(port, rootDir, "0.0.0.0");
+          running = true;
           return true;
         });
         if (!started || cancelled) return;
@@ -134,9 +128,9 @@ export const useStaticServer = (config: CouchKitHostConfig) => {
       // Queued behind this effect's own start, so it stops what that start
       // produced (if anything) before any later start runs.
       void enqueueNative(async () => {
-        const target = server;
-        server = null;
-        if (target) await target.stop();
+        if (!running) return;
+        running = false;
+        await getServerModule().stopStaticServer();
       }).catch(() => {
         // Nothing useful to do if a server we no longer want fails to stop.
       });

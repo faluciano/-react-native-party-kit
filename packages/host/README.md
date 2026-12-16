@@ -25,23 +25,21 @@ Then install the required peer dependencies:
 
 ```bash
 npx expo install expo-file-system expo-network
-bun add react-native-nitro-modules@~0.35.0
 ```
 
-> **Note:** Keep `react-native-nitro-modules` on 0.35.x. The native HTTP server is generated against it, and Nitro minor versions change the generated C++ ABI.
+> This library requires Expo modules (`expo-file-system`, `expo-network`) as peer dependencies. These must be installed in your consumer app.
 >
-> This library requires Expo modules (`expo-file-system`, `expo-network`) and `react-native-nitro-modules` as peer dependencies. These must be installed in your consumer app. React Native's autolinking will handle native setup automatically.
+> **Native code:** the LAN server (static files and WebSocket) is an Expo module that ships in this package, written in Kotlin and built from source by your app's Gradle build. Expo autolinking picks it up; there is nothing to configure, but the app must be rebuilt (`npx expo prebuild`, then a native build) after installing or updating the package. It is **Android only**: on other platforms starting the host reports an error.
 
 ## Compatibility
 
-| Dependency                   | Minimum Version |
-| ---------------------------- | --------------- |
-| `react`                      | `>= 18.2.0`     |
-| `react-native`               | `>= 0.72.0`     |
-| `react-native-nitro-modules` | `~0.35.0`       |
-| `expo`                       | `>= 51.0.0`     |
-| `expo-file-system`           | `>= 19.0.0`     |
-| `expo-network`               | `>= 7.0.0`      |
+| Dependency         | Minimum Version |
+| ------------------ | --------------- |
+| `react`            | `>= 18.2.0`     |
+| `react-native`     | `>= 0.72.0`     |
+| `expo`             | `>= 55.0.0`     |
+| `expo-file-system` | `>= 19.0.0`     |
+| `expo-network`     | `>= 7.0.0`      |
 
 > **New Architecture:** This package supports React Native's New Architecture (Fabric/TurboModules) via React Native 0.83+.
 
@@ -279,7 +277,7 @@ Returns:
 
 Returns the device's best LAN IPv4 address (or `null`). Used internally by the provider but exported for custom networking UI (e.g., displaying a manual connect URL).
 
-It lists the TV's network interfaces through the package's small Android Expo module (`CouchKitNetwork`, autolinked, so rebuild the app after upgrading) and prefers a private address on Ethernet or Wi-Fi. A VPN tunnel (the Tailscale app, a WireGuard client) is used only when nothing else is up, so a TV running one still advertises the address phones on the LAN can reach. In a build without the module it falls back to `expo-network`.
+It lists the TV's network interfaces through the package's Android Expo module (`CouchKitNetwork`) and prefers a private address on Ethernet or Wi-Fi. A VPN tunnel (the Tailscale app, a WireGuard client) is used only when nothing else is up, so a TV running one still advertises the address phones on the LAN can reach. In a build without the module it falls back to `expo-network`.
 
 ```tsx
 import { getBestIpAddress } from "@couch-kit/host";

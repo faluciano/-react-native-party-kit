@@ -1,21 +1,23 @@
 /**
- * WebSocket Server Implementation using nitro-http
+ * The LAN game transport: a WebSocket server on the TV.
  *
- * Supports: bidirectional messaging, connection/disconnect events,
- * and integration with react-native-nitro-http-server's WebSocket plugin.
+ * The sockets themselves live in the `CouchKitServer` native module (see
+ * `native-module.ts`). This class owns everything the game cares about:
+ * which connections are admitted, JSON in and out, and the events the
+ * provider listens to.
  */
 
-import { ConfigServer } from "react-native-nitro-http-server";
-import type {
-  ServerWebSocket,
-  WebSocketConnectionRequest,
-} from "react-native-nitro-http-server";
 import { EventEmitter } from "./event-emitter";
-import { generateId, DEFAULT_WS_PATH } from "@couch-kit/core";
+import { DEFAULT_WS_PATH } from "@couch-kit/core";
 import {
   DEFAULT_MAX_MESSAGE_BYTES,
   frameByteLength,
 } from "./message-validation";
+import { getServerModule } from "./native-module";
+import type {
+  CouchKitServerModule,
+  ServerModuleSubscription,
+} from "./native-module";
 
 export interface WebSocketConfig {
   port: number;
@@ -46,16 +48,16 @@ export interface WebSocketConfig {
    */
   maxFrameSize?: number;
   /**
-   * @deprecated No effect. The nitro-http WebSocket transport does not expose
-   * server-side keepalive ping configuration, so this value is never read.
-   * Application-level heartbeats are handled by the host PING/PONG protocol.
-   * This field will be removed in a future major release. Do not set it.
+   * @deprecated No effect. The native server pings a quiet connection on its
+   * own schedule, and application-level heartbeats are handled by the host
+   * PING/PONG protocol. This field will be removed in a future major release.
+   * Do not set it.
    */
   keepaliveInterval?: number;
   /**
-   * @deprecated No effect. The nitro-http WebSocket transport does not expose
-   * keepalive pong-timeout configuration, so this value is never read. This
-   * field will be removed in a future major release. Do not set it.
+   * @deprecated No effect. The native server drops a connection that answers
+   * no ping on its own schedule. This field will be removed in a future major
+   * release. Do not set it.
    */
   keepaliveTimeout?: number;
 }
@@ -114,19 +116,6 @@ function headerValue(
   return undefined;
 }
 
-function closeQuietly(
-  ws: ServerWebSocket,
-  code: number,
-  reason: string,
-): Promise<void> {
-  return Promise.resolve()
-    .then(() => ws.close(code, reason))
-    .then(
-      () => undefined,
-      () => undefined,
-    );
-}
-
 /** Event map for type-safe event emission. */
 export type WebSocketServerEvents = {
   connection: [socketId: string];
@@ -136,14 +125,13 @@ export type WebSocketServerEvents = {
   error: [error: Error];
 };
 
-interface WebSocketClient {
-  id: string;
-  ws: ServerWebSocket;
-}
-
 export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
-  private server: ConfigServer | null = null;
-  private clients: Map<string, WebSocketClient> = new Map();
+  private native: CouchKitServerModule | null = null;
+  private subscriptions: ServerModuleSubscription[] = [];
+  /** Admitted connections. The socket id is the native connection id. */
+  private clients: Set<string> = new Set();
+  /** Disconnected by the host, native close not yet confirmed. */
+  private closing: Set<string> = new Set();
   private port: number;
   private debug: boolean;
   private maxMessageBytes: number;
@@ -157,15 +145,26 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
     this.maxMessageBytes = config.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
     this.maxConnections = config.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
     this.allowedOrigins = config.allowedOrigins ?? [];
-    // Only `port`, `debug`, and `maxMessageBytes` are honored. `maxFrameSize`,
-    // `keepaliveInterval`, and `keepaliveTimeout` are deprecated no-ops: the
-    // nitro-http WebSocket transport does not expose these knobs, so they are
-    // intentionally ignored (see the @deprecated tags on WebSocketConfig).
+    // `maxFrameSize`, `keepaliveInterval`, and `keepaliveTimeout` are
+    // deprecated no-ops (see the @deprecated tags on WebSocketConfig).
   }
 
   private log(...args: unknown[]) {
     if (this.debug) {
       console.log(...args);
+    }
+  }
+
+  /** Closes a connection; a failure to do so is nobody's problem. */
+  private closeQuietly(connectionId: string, code: number, reason: string) {
+    const native = this.native;
+    if (!native) return;
+    // Called at once, not deferred: the native module runs calls in the order
+    // they are made, so a message sent just before this still goes out first.
+    try {
+      native.close(connectionId, code, reason).catch(() => undefined);
+    } catch {
+      // Nothing useful to do about a connection that will not close.
     }
   }
 
@@ -179,144 +178,136 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
   public async start(): Promise<Error | null> {
     this.log(`[WebSocket] Starting server on port ${this.port}...`);
 
-    this.server = new ConfigServer();
+    try {
+      const native = getServerModule();
+      this.native = native;
+      this.subscriptions = [
+        native.addListener("onWebSocketOpen", (event) => {
+          const { connectionId } = event;
+          const origin = headerValue(event.headers, "origin");
+          if (!isAllowedOrigin(origin, this.allowedOrigins)) {
+            this.log(`[WebSocket] Refused connection from origin ${origin}`);
+            this.closeQuietly(connectionId, 1008, "Origin not allowed");
+            return;
+          }
+          if (this.clients.size >= this.maxConnections) {
+            this.log("[WebSocket] Refused connection: server full");
+            this.closeQuietly(connectionId, 1013, "Server full");
+            return;
+          }
+          this.log(`[WebSocket] New connection: ${connectionId}`, event);
+          this.clients.add(connectionId);
+          this.emit("connection", connectionId);
+        }),
 
-    // Register WebSocket handler for the /ws path
-    this.server.onWebSocket(
-      DEFAULT_WS_PATH,
-      (ws: ServerWebSocket, request: WebSocketConnectionRequest) => {
-        const origin = headerValue(request?.headers, "origin");
-        if (!isAllowedOrigin(origin, this.allowedOrigins)) {
-          this.log(`[WebSocket] Refused connection from origin ${origin}`);
-          void closeQuietly(ws, 1008, "Origin not allowed");
-          return;
-        }
-        if (this.clients.size >= this.maxConnections) {
-          this.log("[WebSocket] Refused connection: server full");
-          void closeQuietly(ws, 1013, "Server full");
-          return;
-        }
+        native.addListener("onWebSocketMessage", (event) => {
+          const { connectionId } = event;
+          // A refused connection, or one the host has already disconnected.
+          if (!this.clients.has(connectionId)) return;
 
-        const socketId = generateId();
-        this.log(`[WebSocket] New connection: ${socketId}`, request);
-
-        // Store the client
-        this.clients.set(socketId, { id: socketId, ws });
-
-        // Emit connection event
-        this.emit("connection", socketId);
-
-        // Handle incoming messages
-        ws.onmessage = (event: { data: string | ArrayBuffer }) => {
-          // Reject oversized frames before parsing to bound memory usage.
+          // The native server refuses a larger message before reading it.
+          // This check keeps the limit true even if that ever changes.
           const size = frameByteLength(event.data);
           if (size > this.maxMessageBytes) {
             this.log(
-              `[WebSocket] Message from ${socketId} exceeds limit ` +
+              `[WebSocket] Message from ${connectionId} exceeds limit ` +
                 `(${size} > ${this.maxMessageBytes} bytes), discarding`,
             );
             return;
           }
 
           try {
-            const data =
-              typeof event.data === "string"
-                ? event.data
-                : new TextDecoder().decode(event.data);
-            const message = JSON.parse(data);
-            this.emit("message", socketId, message);
+            const message = JSON.parse(event.data);
+            this.emit("message", connectionId, message);
           } catch (error) {
             this.log(
-              `[WebSocket] Invalid JSON from ${socketId}, discarding:`,
+              `[WebSocket] Invalid JSON from ${connectionId}, discarding:`,
               error,
             );
           }
-        };
+        }),
 
-        // Handle disconnect
-        ws.onclose = (event: {
-          code: number;
-          reason: string;
-          wasClean: boolean;
-        }) => {
+        native.addListener("onWebSocketClose", (event) => {
+          const { connectionId } = event;
+          // Refused connections were never announced, so are not reported
+          // as leaving either. One the host disconnected is: this event is
+          // what confirms it is gone.
+          const wasClient = this.clients.delete(connectionId);
+          const wasClosing = this.closing.delete(connectionId);
+          if (!wasClient && !wasClosing) return;
           this.log(
-            `[WebSocket] Client disconnected: ${socketId}`,
+            `[WebSocket] Client disconnected: ${connectionId}`,
             event.code,
             event.reason,
           );
-          this.clients.delete(socketId);
-          this.emit("disconnect", socketId);
-        };
+          this.emit("disconnect", connectionId);
+        }),
 
-        // Handle errors
-        ws.onerror = (event: { message: string }) => {
-          this.log(`[WebSocket] Error on ${socketId}:`, event.message);
+        native.addListener("onWebSocketError", (event) => {
+          this.log(
+            `[WebSocket] Error on ${event.connectionId}:`,
+            event.message,
+          );
           this.emit("error", new Error(`WebSocket error: ${event.message}`));
-        };
-      },
-    );
+        }),
+      ];
 
-    // Start the server with WebSocket plugin
-    try {
-      const boundPort = await this.server.start(
+      await native.startWebSocketServer(
         this.port,
-        async () => {
-          // Dummy HTTP handler - we're only using WebSocket functionality
-          return {
-            statusCode: 404,
-            body: "WebSocket server - use ws:// protocol",
-          };
-        },
-        {
-          mounts: [
-            {
-              type: "websocket",
-              path: DEFAULT_WS_PATH,
-              // The native transport buffers a whole message before handing
-              // it to JS, up to 64 MB by default. Cap it at the same limit the
-              // JS check enforces, so an oversized frame is refused natively
-              // instead of being held in a TV's memory first.
-              max_message_size: this.maxMessageBytes,
-            },
-          ],
-        },
+        DEFAULT_WS_PATH,
+        // The native server holds a whole message before handing it to JS.
+        // Capped here, an oversized one is refused natively instead of being
+        // held in a TV's memory first.
+        this.maxMessageBytes,
         "0.0.0.0", // Bind to all interfaces
       );
-      // A failed bind (port in use) is reported as a port <= 0, not thrown.
-      if (!(boundPort > 0)) {
-        throw new Error(
-          `Could not start the WebSocket server on port ${this.port}. ` +
-            "Is another app using it?",
-        );
-      }
       this.emit("listening", this.port);
       this.log(`[WebSocket] Server listening on port ${this.port}`);
       return null;
     } catch (error) {
       this.log("[WebSocket] Failed to start server:", error);
+      this.removeSubscriptions();
+      this.native = null;
       const failure = error instanceof Error ? error : new Error(String(error));
       this.emit("error", failure);
       return failure;
     }
   }
 
-  public async stop() {
-    if (this.server) {
-      // Close all client connections
-      for (const [, client] of this.clients) {
-        try {
-          await client.ws.close(1000, "Server shutting down");
-        } catch (error) {
-          this.log(
-            "[WebSocket] Failed to close connection during shutdown:",
-            error,
-          );
-        }
-      }
+  private removeSubscriptions() {
+    for (const subscription of this.subscriptions) subscription.remove();
+    this.subscriptions = [];
+  }
 
-      this.clients.clear();
-      await this.server.stop();
-      this.server = null;
+  public async stop() {
+    const native = this.native;
+    if (!native) return;
+    this.native = null;
+    // Unsubscribed first: connections dropped by the shutdown are not
+    // players leaving.
+    this.removeSubscriptions();
+    this.clients.clear();
+    this.closing.clear();
+    // The native server tells each phone it is shutting down (code 1001).
+    await native.stopWebSocketServer();
+  }
+
+  /** Hands one serialized message to the native server for one connection. */
+  private deliver(
+    native: CouchKitServerModule,
+    connectionId: string,
+    message: string,
+    onError: (error: Error) => void,
+  ) {
+    const fail = (error: unknown) =>
+      onError(error instanceof Error ? error : new Error(String(error)));
+    // Called at once, not deferred, so messages reach the native module in
+    // the order the game sent them. A resolved `false` is not an error: the
+    // connection is gone or being dropped, and its close event says so.
+    try {
+      native.send(connectionId, message).catch(fail);
+    } catch (error) {
+      fail(error);
     }
   }
 
@@ -325,42 +316,38 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
    * Silently ignores unknown socket IDs and write errors.
    */
   public send(socketId: string, data: unknown) {
-    const client = this.clients.get(socketId);
-    if (client) {
-      try {
-        const message = JSON.stringify(data);
-        client.ws.send(message).catch((error: Error) => {
-          this.log(`[WebSocket] Failed to send to ${socketId}:`, error);
-          this.emit(
-            "error",
-            error instanceof Error ? error : new Error(String(error)),
-          );
-        });
-      } catch (error) {
-        this.log(`[WebSocket] Failed to serialize message:`, error);
-        this.emit(
-          "error",
-          error instanceof Error ? error : new Error(String(error)),
-        );
-      }
+    const native = this.native;
+    if (!native || !this.clients.has(socketId)) return;
+    try {
+      const message = JSON.stringify(data);
+      this.deliver(native, socketId, message, (error) => {
+        this.log(`[WebSocket] Failed to send to ${socketId}:`, error);
+        this.emit("error", error);
+      });
+    } catch (error) {
+      this.log(`[WebSocket] Failed to serialize message:`, error);
+      this.emit(
+        "error",
+        error instanceof Error ? error : new Error(String(error)),
+      );
     }
   }
 
   /**
    * Broadcast data to all connected clients.
-   * Wraps each send in try/catch so a single failed send doesn't skip remaining clients.
+   * A failed send to one client doesn't skip the remaining clients.
    */
   public broadcast(data: unknown, excludeId?: string) {
+    const native = this.native;
+    if (!native) return;
     try {
       const message = JSON.stringify(data);
-      this.clients.forEach((client, id) => {
-        if (id !== excludeId) {
-          client.ws.send(message).catch((error: Error) => {
-            this.log(`[WebSocket] Failed to broadcast to ${id}:`, error);
-            // Don't abort -- continue sending to remaining clients
-          });
-        }
-      });
+      for (const id of this.clients) {
+        if (id === excludeId) continue;
+        this.deliver(native, id, message, (error) => {
+          this.log(`[WebSocket] Failed to broadcast to ${id}:`, error);
+        });
+      }
     } catch (error) {
       this.log(`[WebSocket] Failed to serialize broadcast message:`, error);
       this.emit(
@@ -375,12 +362,13 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
    * Unknown IDs are skipped; a failed send doesn't skip the remaining clients.
    */
   public multicast(socketIds: Iterable<string>, data: unknown) {
+    const native = this.native;
+    if (!native) return;
     try {
       const message = JSON.stringify(data);
       for (const id of socketIds) {
-        const client = this.clients.get(id);
-        if (!client) continue;
-        client.ws.send(message).catch((error: Error) => {
+        if (!this.clients.has(id)) continue;
+        this.deliver(native, id, message, (error) => {
           this.log(`[WebSocket] Failed to send to ${id}:`, error);
         });
       }
@@ -398,10 +386,9 @@ export class GameWebSocketServer extends EventEmitter<WebSocketServerEvents> {
    * Silently ignores unknown socket IDs and close errors.
    */
   public disconnect(socketId: string, reason?: string): void {
-    const client = this.clients.get(socketId);
-    if (!client) return;
-    this.clients.delete(socketId);
-    void closeQuietly(client.ws, 1000, reason ?? "Disconnected by host");
+    if (!this.clients.delete(socketId)) return;
+    this.closing.add(socketId);
+    this.closeQuietly(socketId, 1000, reason ?? "Disconnected by host");
   }
 
   /** Returns the number of currently connected clients. */

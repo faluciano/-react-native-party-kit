@@ -115,7 +115,6 @@ The framework handles player management (join, leave, reconnect, timeout removal
 # TV App (Host)
 bun add @couch-kit/host @couch-kit/core
 npx expo install expo-file-system expo-network
-bun add react-native-nitro-modules
 
 # Web Controller (Client)
 bun add @couch-kit/client @couch-kit/core
@@ -887,7 +886,7 @@ function useStaticServer(config: CouchKitHostConfig): {
 
 ### GameWebSocketServer
 
-WebSocket server implementation using nitro-http. Extends a type-safe EventEmitter.
+WebSocket server backed by the package's native Android module. Extends a type-safe EventEmitter.
 
 \`\`\`typescript
 interface WebSocketConfig {
