@@ -29,7 +29,7 @@ Package manager: **Bun** (version pinned by the `packageManager` field in the ro
 bun install        # install dependencies
 bun run build      # build all packages (core first, then others)
 bun run test       # run all package tests
-bun run lint       # Prettier formatting check (no ESLint)
+bun run lint       # Prettier formatting check, then oxlint for unawaited promises (no ESLint)
 bun run format     # apply Prettier formatting
 bun run typecheck  # type-check all packages (core first, then others)
 bun run check:readme  # typecheck the README quickstart snippets (after build)

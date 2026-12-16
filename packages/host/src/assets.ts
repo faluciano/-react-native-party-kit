@@ -114,7 +114,7 @@ export function useExtractAssets(manifest: AssetManifest): ExtractAssetsResult {
       }
     };
 
-    extractAssets();
+    void extractAssets();
 
     return () => {
       cancelled = true;

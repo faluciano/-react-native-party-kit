@@ -29,7 +29,8 @@ jobs:
           key: bun-${{ hashFiles('bun.lock') }}
           restore-keys: bun-
       - run: bun install --frozen-lockfile
-      # Prettier formatting check (there is no ESLint).
+      # Prettier formatting check, then oxlint for unawaited promises (there
+      # is no ESLint).
       - run: bun run lint
       - run: bun run typecheck
 

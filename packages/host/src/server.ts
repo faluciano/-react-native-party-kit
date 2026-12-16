@@ -127,7 +127,7 @@ export const useStaticServer = (config: CouchKitHostConfig) => {
       }
     };
 
-    startServer();
+    void startServer();
 
     return () => {
       cancelled = true;
