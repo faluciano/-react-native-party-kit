@@ -25,10 +25,10 @@ Then install the required peer dependencies:
 
 ```bash
 npx expo install expo-file-system expo-network
-bun add react-native-nitro-modules@~0.35.0
+bun add react-native-nitro-modules@0.37.1
 ```
 
-> **Note:** Keep `react-native-nitro-modules` on 0.35.x. The native HTTP server is generated against it, and Nitro minor versions change the generated C++ ABI.
+> **Note:** Keep `react-native-nitro-modules` between 0.35.0 and 0.37.1, and do not take a newer one just because it is the latest. The native HTTP server (`react-native-nitro-http-server` 1.11, with its `react-native-nitro-buffer`) is compiled against Nitro's generated C++, which can change between Nitro releases; 0.35.0–0.37.1 is what both of those packages declare support for. A mismatch does not show up in `tsc` or unit tests, only in the native build or on the device, and Bun does not warn about it at install time.
 >
 > This library requires Expo modules (`expo-file-system`, `expo-network`) and `react-native-nitro-modules` as peer dependencies. These must be installed in your consumer app. React Native's autolinking will handle native setup automatically.
 
@@ -38,7 +38,7 @@ bun add react-native-nitro-modules@~0.35.0
 | ---------------------------- | --------------- |
 | `react`                      | `>= 18.2.0`     |
 | `react-native`               | `>= 0.72.0`     |
-| `react-native-nitro-modules` | `~0.35.0`       |
+| `react-native-nitro-modules` | `0.35.0–0.37.1` |
 | `expo`                       | `>= 51.0.0`     |
 | `expo-file-system`           | `>= 19.0.0`     |
 | `expo-network`               | `>= 7.0.0`      |
