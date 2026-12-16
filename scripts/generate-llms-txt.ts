@@ -115,7 +115,7 @@ The framework handles player management (join, leave, reconnect, timeout removal
 # TV App (Host)
 bun add @couch-kit/host @couch-kit/core
 npx expo install expo-file-system expo-network
-bun add react-native-nitro-modules
+bun add react-native-nitro-modules@0.37.1
 
 # Web Controller (Client)
 bun add @couch-kit/client @couch-kit/core

@@ -35,9 +35,14 @@
       "automerge": false
     },
     {
-      "description": "react-native-nitro-http-server declares peer react-native-nitro-modules ^0.35 and Nitro minors change the generated C++ ABI. Hold the dev pin within 0.35 so the workspace tests against what consumers install.",
+      "description": "@couch-kit/host peers react-native-nitro-modules >=0.35.0 <=0.37.1: the versions accepted by both react-native-nitro-http-server 1.11 (>=0.35.0 <0.38) and the react-native-nitro-buffer it pulls in (0.35.0 - 0.37.1). The native code is compiled against Nitro's generated C++, so a version outside that range can fail the consumer's native build without failing anything here. Hold the dev pin inside the range; raise this ceiling only together with the peer range in packages/host/package.json.",
       "matchPackageNames": ["react-native-nitro-modules"],
-      "allowedVersions": "<0.36.0"
+      "allowedVersions": "<=0.37.1"
+    },
+    {
+      "description": "react-native-nitro-http-server ships prebuilt native binaries and sets the Nitro range above, so @couch-kit/host holds it to one minor (~1.11.0). A new minor is never auto-merged: when one arrives, re-derive the react-native-nitro-modules peer range from its peerDependencies (and react-native-nitro-buffer's) in the same PR, and check it on a device before release.",
+      "matchPackageNames": ["react-native-nitro-http-server"],
+      "automerge": false
     }
   ]
 }
