@@ -46,6 +46,16 @@ export interface ServerModuleSubscription {
   remove(): void;
 }
 
+/** One IPv4 address of one of the TV's network interfaces that is up. */
+export interface NetworkInterfaceAddress {
+  /** Interface name, e.g. `eth0`, `wlan0`, `tun0`. */
+  name: string;
+  /** Dotted IPv4 address. */
+  address: string;
+  /** A point-to-point link: a VPN tunnel, not the LAN. */
+  pointToPoint: boolean;
+}
+
 export interface CouchKitServerModule {
   /** Resolves with the bound port; rejects if the port cannot be bound. */
   startStaticServer(
@@ -66,10 +76,17 @@ export interface CouchKitServerModule {
   send(connectionId: string, text: string): Promise<boolean>;
   /** Starts a closing handshake. `false` if there is no such connection. */
   close(connectionId: string, code: number, reason: string): Promise<boolean>;
+  /** The IPv4 addresses of the interfaces that are up, loopback excluded. */
+  getNetworkInterfaces(): Promise<NetworkInterfaceAddress[]>;
   addListener<EventName extends keyof ServerModuleEvents>(
     eventName: EventName,
     listener: ServerModuleEvents[EventName],
   ): ServerModuleSubscription;
+}
+
+/** The native server module, or `null` when it is not part of this build. */
+export function getOptionalServerModule(): CouchKitServerModule | null {
+  return requireOptionalNativeModule<CouchKitServerModule>("CouchKitServer");
 }
 
 /**
@@ -79,8 +96,7 @@ export interface CouchKitServerModule {
  *   or in an app that was not rebuilt after `@couch-kit/host` was installed.
  */
 export function getServerModule(): CouchKitServerModule {
-  const nativeModule =
-    requireOptionalNativeModule<CouchKitServerModule>("CouchKitServer");
+  const nativeModule = getOptionalServerModule();
   if (!nativeModule) {
     throw new Error(
       "The Couch Kit native server is not available. It runs on Android " +

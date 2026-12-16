@@ -41,6 +41,13 @@ export const nativeModule = {
     }
   },
 
+  async getNetworkInterfaces(): Promise<
+    { name: string; address: string; pointToPoint: boolean }[]
+  > {
+    if (networkInterfaces.error !== null) throw networkInterfaces.error;
+    return networkInterfaces.entries.map((entry) => ({ ...entry }));
+  },
+
   listenerCount(): number {
     let count = 0;
     for (const set of nativeModule.listeners.values()) count += set.size;
@@ -101,6 +108,15 @@ export const nativeModule = {
     return true;
   },
 };
+
+/**
+ * What the native `getNetworkInterfaces()` resolves to, or rejects with. Empty
+ * by default, so the address comes from {@link network} (expo-network).
+ */
+export const networkInterfaces: {
+  entries: { name: string; address: string; pointToPoint: boolean }[];
+  error: unknown;
+} = { entries: [], error: null };
 
 /** When false, the native module is missing from the build (iOS, web, stale app). */
 export const nativeModuleState = { available: true };
@@ -448,6 +464,8 @@ export function resetNativeFakes(): void {
   FakeStaticServer.native = null;
   FakeStaticServer.holdStart = false;
   network.ip = "192.168.1.20";
+  networkInterfaces.entries = [];
+  networkInterfaces.error = null;
   network.error = null;
   getIpAddressAsync.mockClear();
   Platform.OS = "android";
