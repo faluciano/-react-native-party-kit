@@ -81,6 +81,45 @@ jobs:
         working-directory: services/relay-worker
         run: bun test
 
+  host-android:
+    # Compiles the Android module (CouchKitNetwork) the way a consumer's build
+    # does: inside a generated Expo app, against that app's expo-modules-core.
+    # Nothing else in this repository can tell whether its Kotlin compiles.
+    # SDK 54 is the oldest the 2.x consumers run; 58 is the newest.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [54, 58]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Generate an Expo app with the module as a local module
+        run: |
+          cd "$RUNNER_TEMP"
+          bunx create-expo-app@latest probe --template blank-typescript@sdk-${{ matrix.sdk }}
+          mkdir -p probe/modules/couch-kit-host
+          cp -R "$GITHUB_WORKSPACE/packages/host/android" \
+            "$GITHUB_WORKSPACE/packages/host/expo-module.config.json" \
+            probe/modules/couch-kit-host/
+          printf '{"name":"couch-kit-host","version":"0.0.0"}\n' \
+            > probe/modules/couch-kit-host/package.json
+          cd probe
+          bunx expo prebuild --platform android --no-install
+      - name: Compile the module
+        working-directory: ${{ runner.temp }}/probe/android
+        run: |
+          ./gradlew -q projects
+          project=$(./gradlew -q projects | grep -o "':[^']*couch[^']*'" | head -n 1 | tr -d "'")
+          test -n "$project" || { echo "The module was not autolinked"; exit 1; }
+          ./gradlew "$project:compileDebugKotlin"
+
   build:
     runs-on: ubuntu-latest
     steps:

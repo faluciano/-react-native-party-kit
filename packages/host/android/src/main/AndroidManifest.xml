@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Listening sockets need it too, not only outgoing connections. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+</manifest>
