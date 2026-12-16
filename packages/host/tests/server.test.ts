@@ -1,6 +1,7 @@
 import {
   FakeStaticServer,
   Paths,
+  nativeModuleState,
   network,
   networkInterfaces,
   resetNativeFakes,
@@ -167,9 +168,10 @@ describe("useStaticServer in production", () => {
     expect(FakeStaticServer.native).toBeNull();
   });
 
-  test("a port that fails to bind is an error, not a dead URL", async () => {
-    // The native server reports a failed bind by resolving with port 0.
-    FakeStaticServer.nextStartPort = 0;
+  test("a port that is in use is an error, not a dead URL", async () => {
+    FakeStaticServer.nextStartError = new Error(
+      "Could not listen on port 8080: Address already in use",
+    );
     const { result } = renderHook(() =>
       useStaticServer({ staticDir: "/data/www", port: 8080 }),
     );
@@ -177,6 +179,18 @@ describe("useStaticServer in production", () => {
 
     expect(result.current.url).toBeNull();
     expect(result.current.error?.message).toContain("port 8080");
+  });
+
+  test("a build without the native module is an error that says what to do", async () => {
+    nativeModuleState.available = false;
+    const { result } = renderHook(() =>
+      useStaticServer({ staticDir: "/data/www" }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.url).toBeNull();
+    expect(result.current.error?.message).toContain("Android");
+    expect(FakeStaticServer.instances).toHaveLength(0);
   });
 
   test("a server that finishes starting after unmount is stopped", async () => {
@@ -214,8 +228,8 @@ describe("useStaticServer in production", () => {
     const [first] = FakeStaticServer.instances;
 
     // The replacement waits for the first server to start and stop: the
-    // native server is one process-wide instance, so starting the second
-    // while the first holds it would fail to bind.
+    // native module runs one static server at a time, so starting the second
+    // while the first is up would be refused.
     rerender({ port: 9100, staticDir: "/data/www" });
     await settle();
     expect(FakeStaticServer.instances).toHaveLength(1);

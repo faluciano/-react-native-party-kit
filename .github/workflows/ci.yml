@@ -81,16 +81,33 @@ jobs:
         working-directory: services/relay-worker
         run: bun test
 
+  host-native:
+    # The LAN server inside @couch-kit/host's Android module has no Android
+    # dependency, so it is tested on a plain JVM against real sockets.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: 9.9.4
+      - name: Test the LAN server core
+        working-directory: packages/host/android-jvm-tests
+        run: gradle test
+
   host-android:
-    # Compiles the Android module (CouchKitNetwork) the way a consumer's build
-    # does: inside a generated Expo app, against that app's expo-modules-core.
-    # Nothing else in this repository can tell whether its Kotlin compiles.
-    # SDK 54 is the oldest the 2.x consumers run; 58 is the newest.
+    # Compiles the Android module the way a consumer's build does: inside a
+    # generated Expo app, against that app's expo-modules-core. Nothing else in
+    # this repository can tell whether the Kotlin that talks to Expo compiles.
+    # SDK 55 is the oldest 3.x supports (peer expo >= 55); 58 is the newest.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        sdk: [54, 58]
+        sdk: [55, 58]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
