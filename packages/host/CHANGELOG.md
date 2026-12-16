@@ -1,5 +1,16 @@
 # @couch-kit/host
 
+## [3.0.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/host@2.5.1...@couch-kit/host@3.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **host:** react-native-nitro-modules is no longer a peer dependency, expo >= 55 is required, the app must be rebuilt, and hosting is Android only.
+
+### Features
+
+* **host:** serve the LAN from an Android Expo module instead of nitro-http-server ([#283](https://github.com/faluciano/react-native-couch-kit/issues/283)) ([0c9abd0](https://github.com/faluciano/react-native-couch-kit/commit/0c9abd021bb97e229e754c516b4b4efe894b1325))
+
 ## [2.5.1](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/host@2.5.0...@couch-kit/host@2.5.1) (2026-12-16)
 
 
