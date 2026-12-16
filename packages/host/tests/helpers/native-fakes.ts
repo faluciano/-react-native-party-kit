@@ -1,8 +1,8 @@
 /**
  * In-memory stand-ins for the native modules the host imports.
  *
- * `react-native-nitro-http-server`, `expo-file-system`, `expo-network` and
- * `react-native` need a device, so this module replaces them with small fakes
+ * `react-native-nitro-http-server`, the `CouchKitNetwork` Expo module,
+ * `expo-file-system`, `expo-network` and `react-native` need a device, so this module replaces them with small fakes
  * via `mock.module`. Mocks are process-global in Bun, which is why every test
  * file that needs them imports this one module instead of declaring its own:
  * it is evaluated once, so all files share the same fakes and the same state.
@@ -250,6 +250,37 @@ export const getIpAddressAsync = mock(async () => {
 
 mock.module("expo-network", () => ({ getIpAddressAsync }));
 
+// ─── CouchKitNetwork native module (via expo) ────────────────────────────────
+
+/**
+ * What `CouchKitNetwork.getNetworkInterfaces()` resolves to, or rejects with.
+ * Empty by default, so the address comes from {@link network} (expo-network).
+ */
+export const networkInterfaces: {
+  entries: { name: string; address: string; pointToPoint: boolean }[];
+  error: unknown;
+} = { entries: [], error: null };
+
+/** When false, the native module is missing from the build (iOS, web, stale app). */
+export const nativeModuleState = { available: true };
+
+/** The fake `CouchKitNetwork` module: reports {@link networkInterfaces}. */
+export const networkModule = {
+  async getNetworkInterfaces(): Promise<
+    { name: string; address: string; pointToPoint: boolean }[]
+  > {
+    if (networkInterfaces.error !== null) throw networkInterfaces.error;
+    return networkInterfaces.entries.map((entry) => ({ ...entry }));
+  },
+};
+
+mock.module("expo", () => ({
+  requireOptionalNativeModule: (name: string) =>
+    name === "CouchKitNetwork" && nativeModuleState.available
+      ? networkModule
+      : null,
+}));
+
 // ─── react-native ────────────────────────────────────────────────────────────
 
 /** Mutable so a test can switch platforms; read by the source at call time. */
@@ -378,6 +409,9 @@ export function resetNativeFakes(): void {
   FakeStaticServer.holdStart = false;
   network.ip = "192.168.1.20";
   network.error = null;
+  networkInterfaces.entries = [];
+  networkInterfaces.error = null;
+  nativeModuleState.available = true;
   getIpAddressAsync.mockClear();
   Platform.OS = "android";
   fs.assets.clear();

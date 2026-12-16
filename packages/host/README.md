@@ -279,6 +279,8 @@ Returns:
 
 Returns the device's best LAN IPv4 address (or `null`). Used internally by the provider but exported for custom networking UI (e.g., displaying a manual connect URL).
 
+It lists the TV's network interfaces through the package's small Android Expo module (`CouchKitNetwork`, autolinked, so rebuild the app after upgrading) and prefers a private address on Ethernet or Wi-Fi. A VPN tunnel (the Tailscale app, a WireGuard client) is used only when nothing else is up, so a TV running one still advertises the address phones on the LAN can reach. In a build without the module it falls back to `expo-network`.
+
 ```tsx
 import { getBestIpAddress } from "@couch-kit/host";
 

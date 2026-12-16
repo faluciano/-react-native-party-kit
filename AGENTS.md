@@ -108,6 +108,7 @@ Key test files:
 - `packages/client/tests/` — `useGameClient` lifecycle, relay transport and protocol contract, time-sync, preload, debug-panel
 - `packages/display/tests/` — relay display host
 - `packages/host/tests/` — WebSocket server, provider, static server, assets, network, action-recorder, event-emitter. Native modules are faked once, in `tests/helpers/native-fakes.ts`, because `mock.module` is process-wide
+- `packages/host/android/` — the `CouchKitNetwork` Expo module (lists network interfaces for `getBestIpAddress`). Not covered by `bun run test`; the `host-android` CI job compiles it inside generated Expo SDK 54 and 58 apps
 - `packages/cli/tests/` — CLI commands, bundle manifest
 - `packages/devtools/tests/` — debug overlay
 - `services/relay/tests/` — relay routing core. Not covered by `bun run test`; these run in the separate `relay` CI job (`bun test` from `services/relay`).
