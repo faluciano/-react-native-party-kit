@@ -1,5 +1,12 @@
 # @couch-kit/host
 
+## [2.5.1](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/host@2.5.0...@couch-kit/host@2.5.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **host:** advertise the LAN address when the TV runs a VPN ([#285](https://github.com/faluciano/react-native-couch-kit/issues/285)) ([d6b4262](https://github.com/faluciano/react-native-couch-kit/commit/d6b42627a2fba29b1e247fb271b6a2d6a9922443))
+
 ## [2.5.0](https://github.com/faluciano/react-native-couch-kit/compare/@couch-kit/host@2.4.0...@couch-kit/host@2.5.0) (2026-12-12)
 
 
