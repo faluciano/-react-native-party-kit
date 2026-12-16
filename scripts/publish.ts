@@ -153,6 +153,13 @@ for (const pkg of targetPackages) {
       `   🚀 ${DRY_RUN ? "Dry-run publishing" : "Publishing"} ${json.name}@${json.version}...`,
     );
     const publishArgs = ["publish", "--access", "public"];
+    // A prerelease (3.0.0-spike.0) is published under its own dist-tag
+    // ("spike"), never "latest": nothing that installs or tracks the package
+    // by default picks it up, and npm refuses a prerelease without a tag.
+    const prereleaseTag = /^\d+\.\d+\.\d+-([A-Za-z][0-9A-Za-z-]*)/.exec(
+      json.version,
+    )?.[1];
+    if (prereleaseTag) publishArgs.push("--tag", prereleaseTag);
     if (IS_CI && !DRY_RUN) publishArgs.push("--provenance");
     if (DRY_RUN) publishArgs.push("--dry-run");
 

@@ -100,7 +100,7 @@
     },
     "packages/host": {
       "name": "@couch-kit/host",
-      "version": "2.5.0",
+      "version": "3.0.0-spike.0",
       "dependencies": {
         "@couch-kit/core": "workspace:*",
         "@couch-kit/runtime": "workspace:*",
