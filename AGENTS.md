@@ -108,7 +108,8 @@ Key test files:
 - `packages/client/tests/` — `useGameClient` lifecycle, relay transport and protocol contract, time-sync, preload, debug-panel
 - `packages/display/tests/` — relay display host
 - `packages/host/tests/` — WebSocket server, provider, static server, assets, network, action-recorder, event-emitter. Native modules are faked once, in `tests/helpers/native-fakes.ts`, because `mock.module` is process-wide
-- `packages/host/android-jvm-tests/` — the Android module's LAN server (`packages/host/android/.../server`, plain JDK sockets) against real sockets on a JVM. Needs a JDK and Gradle, not Bun: `gradle test` from that directory. Runs in the `host-native` CI job; the `host-android` job compiles the whole module inside a generated Expo app
+- `packages/host/android-jvm-tests/` — the Android module's LAN server (`packages/host/android/.../server`, plain JDK sockets) against real sockets on a JVM. Needs a JDK and Gradle, not Bun: `gradle test` from that directory. Runs in the `host-native` CI job; the `host-android` job compiles the whole module inside generated Expo SDK 55 and 58 apps
+- `packages/host/android/` — the Expo modules: `CouchKitServer` (the LAN server) and `CouchKitNetwork` (lists network interfaces for `getBestIpAddress`). Not covered by `bun run test`
 - `packages/cli/tests/` — CLI commands, bundle manifest
 - `packages/devtools/tests/` — debug overlay
 - `services/relay/tests/` — relay routing core. Not covered by `bun run test`; these run in the separate `relay` CI job (`bun test` from `services/relay`).

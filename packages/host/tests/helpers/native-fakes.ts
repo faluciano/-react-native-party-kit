@@ -1,8 +1,8 @@
 /**
  * In-memory stand-ins for the native modules the host imports.
  *
- * The `CouchKitServer` Expo module, `expo-file-system`, `expo-network` and
- * `react-native` need a device, so this module replaces them with small fakes
+ * The `CouchKitServer` and `CouchKitNetwork` Expo modules, `expo-file-system`,
+ * `expo-network` and `react-native` need a device, so this module replaces them with small fakes
  * via `mock.module`. Mocks are process-global in Bun, which is why every test
  * file that needs them imports this one module instead of declaring its own:
  * it is evaluated once, so all files share the same fakes and the same state.
