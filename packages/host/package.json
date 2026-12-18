@@ -71,7 +71,7 @@
     "@types/react-dom": "^19",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-native": "0.89.0",
+    "react-native": "0.89.1",
     "del-cli": "^8.0.0",
     "jest": "^30.0.0"
   },
