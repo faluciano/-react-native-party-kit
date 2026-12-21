@@ -446,7 +446,7 @@ bun run test
 Run linting and type checking:
 
 ```bash
-bun run lint       # Prettier formatting check
+bun run lint       # Prettier formatting check + unawaited-promise check
 bun run typecheck
 ```
 
@@ -484,7 +484,7 @@ improves; never lower them without a good reason.
 
 ### 4. Code Style
 
-The project uses [Prettier](https://prettier.io/) for formatting (configured in `.prettierrc`). There is no ESLint: `bun run lint` checks that source, tests, and scripts are Prettier-formatted, and `bun run format` applies the formatting.
+The project uses [Prettier](https://prettier.io/) for formatting (configured in `.prettierrc`). There is no ESLint: `bun run lint` checks that source, tests, and scripts are Prettier-formatted, and `bun run format` applies the formatting. `bun run lint` also runs [oxlint](https://oxc.rs/docs/guide/usage/linter) with a single type-aware rule, `no-floating-promises`, over package sources and scripts.
 
 ### 5. Testing in a Real App (Yalc)
 

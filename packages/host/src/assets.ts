@@ -84,11 +84,15 @@ export function useExtractAssets(manifest: AssetManifest): ExtractAssetsResult {
           const sourceFile = new File(`asset:///www/${filePath}`);
           const destFile = new File(targetDir, filePath);
           const content = sourceFile.bytesSync();
-          destFile.write(content);
+          // File.write() returns a promise from Expo SDK 58 on and nothing
+          // before it. Awaiting covers both: without it, on SDK 58+ the
+          // directory would be handed to the server before its files are on
+          // disk, and a failed write would never reach the catch below.
+          await destFile.write(content);
 
-          // The copy is synchronous; yield between files so a large bundle
-          // does not freeze the TV's UI for the whole extraction, and so an
-          // unmount can stop it part way.
+          // Before SDK 58 the whole copy is synchronous; yield between files
+          // so a large bundle does not freeze the TV's UI for the whole
+          // extraction, and so an unmount can stop it part way.
           await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
 
@@ -110,7 +114,7 @@ export function useExtractAssets(manifest: AssetManifest): ExtractAssetsResult {
       }
     };
 
-    extractAssets();
+    void extractAssets();
 
     return () => {
       cancelled = true;

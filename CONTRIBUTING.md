@@ -13,13 +13,16 @@ you are expected to uphold it.
 bun install        # install dependencies
 bun run build      # build all packages
 bun run test       # run tests
-bun run lint       # Prettier formatting check
+bun run lint       # Prettier formatting check + unawaited-promise check
 bun run format     # apply Prettier formatting
 bun run typecheck  # type-check
 ```
 
 There is no ESLint. `bun run lint` fails if any source, test, or script file is
-not Prettier-formatted; run `bun run format` to fix it.
+not Prettier-formatted; run `bun run format` to fix it. It also runs
+[oxlint](https://oxc.rs/docs/guide/usage/linter) with one type-aware rule,
+`no-floating-promises`, over package sources and scripts: a promise must be
+awaited, handled, or marked as deliberately ignored with `void`.
 
 ## Monorepo Structure
 
@@ -51,7 +54,7 @@ run `bun test` from `services/relay` (CI does this in the `relay` job).
 2. Make your changes
 3. Commit and push using [Conventional Commits](https://www.conventionalcommits.org/) (e.g., `fix(client): ...`, `feat(host): ...`, `perf(runtime): ...`, `chore: ...`)
 4. Open a PR to `main` (keep the PR title in Conventional Commits format when squash-merging)
-5. CI runs: lint (Prettier formatting check and typecheck), test, relay, and build
+5. CI runs: lint (Prettier formatting check, unawaited-promise check and typecheck), test, relay, and build
 6. Get review and merge
 
 ## Commit Conventions & Versioning

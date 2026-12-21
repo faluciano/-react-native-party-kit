@@ -358,9 +358,19 @@ export const fs = {
   files: new Map<string, Uint8Array>(),
   /** Every operation, in order — to assert the sequence of side effects. */
   log: [] as string[],
-  /** When set, writing a file at this URI throws. */
+  /** When set, writing a file at this URI fails. */
   failWriteAt: null as string | null,
+  /**
+   * How `File.write()` behaves. `"sync"` is expo-file-system before SDK 58:
+   * the bytes are on disk, or the call has thrown, by the time it returns.
+   * `"async"` is SDK 58 and later: it returns a promise, and the bytes land
+   * (or the failure surfaces) only when that promise settles, a little later.
+   */
+  writeMode: "sync" as "sync" | "async",
 };
+
+/** How long an `"async"` write takes: longer than the yields between files. */
+const ASYNC_WRITE_MS = 20;
 
 type UriLike = string | { uri: string };
 
@@ -432,10 +442,23 @@ export class FakeFile {
     return bytes;
   }
 
-  write(content: Uint8Array): void {
-    if (fs.failWriteAt === this.uri) throw new Error("Disk full");
-    fs.log.push(`write ${this.uri}`);
-    fs.files.set(this.uri, content);
+  write(content: Uint8Array): void | Promise<void> {
+    const commit = () => {
+      if (fs.failWriteAt === this.uri) throw new Error("Disk full");
+      fs.log.push(`write ${this.uri}`);
+      fs.files.set(this.uri, content);
+    };
+    if (fs.writeMode === "sync") return commit();
+    return new Promise<void>((resolve, reject) => {
+      setTimeout(() => {
+        try {
+          commit();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      }, ASYNC_WRITE_MS);
+    });
   }
 }
 
@@ -479,5 +502,6 @@ export function resetNativeFakes(): void {
   fs.files.clear();
   fs.log.length = 0;
   fs.failWriteAt = null;
+  fs.writeMode = "sync";
   Paths.bundle = { uri: "file:///var/containers/Bundle/Game.app/" };
 }
