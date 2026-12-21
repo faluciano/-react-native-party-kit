@@ -88,4 +88,32 @@ describe("derivePlayerId", () => {
       });
     }
   });
+
+  // Some Hermes builds expose crypto.subtle but its methods fail when called.
+  for (const [how, digest] of [
+    [
+      "throws",
+      () => {
+        throw new Error("Not implemented");
+      },
+    ],
+    ["rejects", () => Promise.reject(new Error("Not implemented"))],
+  ] as const) {
+    it(`falls back to pure-JS SHA-256 when crypto.subtle.digest ${how}`, async () => {
+      const original = globalThis.crypto;
+      try {
+        Object.defineProperty(globalThis, "crypto", {
+          value: { subtle: { digest } },
+          configurable: true,
+        });
+        const id = await derivePlayerId(secret);
+        expect(id).toBe(sha256Hex(secret).slice(0, 16));
+      } finally {
+        Object.defineProperty(globalThis, "crypto", {
+          value: original,
+          configurable: true,
+        });
+      }
+    });
+  }
 });

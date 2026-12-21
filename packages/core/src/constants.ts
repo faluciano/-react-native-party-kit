@@ -108,28 +108,35 @@ export function isValidSecret(secret: string): boolean {
  * Takes the first 16 hex characters of the SHA-256 hash, producing
  * a deterministic ID that cannot be reversed to recover the secret.
  *
- * Uses the Web Crypto API (`crypto.subtle`) when available (browser / Node),
- * and a dependency-free pure-JS SHA-256 fallback otherwise (e.g. React Native
- * / Hermes, which does not expose `crypto.subtle`). Both paths produce the
- * same digest, so the derived ID is identical across host runtimes and never
- * leaks any part of the secret.
+ * Uses the Web Crypto API (`crypto.subtle`) when it works (browser / Node),
+ * and a dependency-free pure-JS SHA-256 fallback otherwise: when
+ * `crypto.subtle` is missing (React Native / Hermes), and when it is present
+ * but `digest` fails when called, as a consumer app reported of Hermes on
+ * React Native 0.88. Both paths produce the same digest, so the derived ID is
+ * identical across host runtimes and never leaks any part of the secret.
  */
 export async function derivePlayerId(secret: string): Promise<string> {
   if (
     typeof globalThis.crypto !== "undefined" &&
     typeof globalThis.crypto.subtle?.digest === "function"
   ) {
-    const data = new TextEncoder().encode(secret);
-    const hash = await globalThis.crypto.subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(hash))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 16);
+    try {
+      const data = new TextEncoder().encode(secret);
+      const hash = await globalThis.crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(hash))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("")
+        .slice(0, 16);
+    } catch {
+      // `digest` is there but does not work (it threw or rejected). The
+      // pure-JS path below gives the same answer.
+    }
   }
 
-  // Web Crypto unavailable (React Native / Hermes) — use the pure-JS SHA-256
-  // fallback. This still produces a secure one-way hash (unlike the deprecated
-  // legacy derivation, which exposed the first half of the secret).
+  // Web Crypto unavailable or unusable (React Native / Hermes) — use the
+  // pure-JS SHA-256 fallback. This still produces a secure one-way hash
+  // (unlike the deprecated legacy derivation, which exposed the first half of
+  // the secret).
   return sha256Hex(secret).slice(0, 16);
 }
 
