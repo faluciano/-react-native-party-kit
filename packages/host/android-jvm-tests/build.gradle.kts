@@ -5,7 +5,7 @@
 // standalone build compiles those sources directly and tests them with real
 // sockets: `gradle test` here needs a JDK and nothing else.
 plugins {
-  kotlin("jvm") version "2.3.21"
+  kotlin("jvm") version "2.5.0"
 }
 
 repositories {
