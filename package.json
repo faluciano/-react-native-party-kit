@@ -28,6 +28,6 @@
     "node": ">=18.0.0"
   },
   "overrides": {
-    "fast-xml-parser": "5.12.1"
+    "fast-xml-parser": "5.12.2"
   }
 }
